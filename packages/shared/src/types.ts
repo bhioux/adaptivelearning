@@ -219,3 +219,68 @@ export interface TfaRequiredResponse {
 export interface SnekPeekRequest {
   durationSeconds: number;
 }
+
+export interface EmailVerificationResponse {
+  message: string;
+}
+
+export interface PasswordResetResponse {
+  message: string;
+}
+
+export interface ParentStudentLink {
+  parentId: string;
+  studentId: string;
+  studentEmail?: string;
+}
+
+export interface LinkedStudent {
+  id: string;
+  email: string;
+  role: string;
+}
+
+export interface ModuleResponse {
+  id: string;
+  courseId: string;
+  title: string;
+  order: number;
+  contentUrl: string | null;
+  videoUrl: string | null;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface ItemResponse {
+  id: string;
+  assessmentId: string;
+  question: JsonValue;
+  options: JsonValue[];
+  correctAnswer: JsonValue[];
+  points: number;
+  difficulty: number;
+  explanation: string | null;
+}
+
+export interface SubmissionGradeResponse {
+  id: string;
+  lessonId: string;
+  studentId: string;
+  score: number | null;
+  status: string;
+  feedback: JsonValue | null;
+  gradedAt: string | null;
+}
+
+export interface ClassEnrollmentResponse {
+  id: string;
+  classId: string;
+  userId: string;
+  enrolledAt: string;
+  user?: {
+    id: string;
+    email: string;
+    role: string;
+    displayName: string | null;
+  };
+}

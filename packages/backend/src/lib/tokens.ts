@@ -61,6 +61,12 @@ export function createRefreshToken(): { token: string; record: RefreshTokenRecor
   return { token, record };
 }
 
+/** Opaque, single-use token (email verification, password reset). */
+export function createOpaqueToken(ttlMs: number): { token: string; record: RefreshTokenRecord } {
+  const token = randomBytes(32).toString("hex");
+  return { token, record: { tokenHash: hashRefreshToken(token), expiresAt: new Date(Date.now() + ttlMs) } };
+}
+
 export function generateTwoFactorSessionId(): string {
   return `tfa_${randomUUID()}`;
 }

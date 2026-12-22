@@ -2,9 +2,14 @@ import { Router, type Response, type NextFunction } from "express";
 import { z } from "zod";
 import { badRequest, forbidden, notFound } from "../../errors/AppError";
 import { prisma } from "../../db/prisma";
-import { requireRoles, type AuthedRequest } from "../../middleware/auth";
+import { sessionAuth, requireRoles, type AuthedRequest } from "../../middleware/auth";
+import { signPlaybackUrl } from "../../lib/video";
+import { emitXapi } from "../../lib/xapi";
+import { notify } from "../../lib/notify";
+import type { SubmissionGradeResponse } from "@al/shared";
 
 export const coursesRouter: Router = Router();
+coursesRouter.use(sessionAuth);
 
 const courseOut = (c: { id: string; title: string; slug: string; description: string; level: string; is_published: boolean; created_at: Date; updated_at: Date }) => ({
   id: c.id,
@@ -143,6 +148,18 @@ coursesRouter.get("/lessons/:id", requireRoles("STUDENT", "TUTOR", "PARENT", "AD
   }
 });
 
+coursesRouter.get("/lessons/:id/video", requireRoles("STUDENT", "TUTOR", "PARENT", "ADMIN"), async (req: AuthedRequest, res: Response, next: NextFunction) => {
+  try {
+    const lesson = await prisma.lessons.findUnique({ where: { id: req.params.id }, include: { module: true } });
+    if (!lesson) throw notFound("Lesson not found");
+    const source = lesson.module?.video_url ?? null;
+    if (!source) return res.json({ provider: "none", url: null, note: "No video attached to this lesson's module." });
+    res.json(signPlaybackUrl(source));
+  } catch (err) {
+    next(err);
+  }
+});
+
 coursesRouter.post("/lessons", requireRoles("ADMIN"), async (req: AuthedRequest, res: Response, next: NextFunction) => {
   try {
     const parsed = z.object({
@@ -209,6 +226,11 @@ coursesRouter.post("/progress", requireRoles("STUDENT", "TUTOR"), async (req: Au
         },
       });
     }
+    await emitXapi(userId, "answered", `/lessons/${lesson.id}`, {
+      lessonId: lesson.id,
+      submissionId: submission.id,
+      status: submission.status,
+    });
     res.status(201).json({ id: submission.id, lessonId: submission.lesson_id, status: submission.status });
   } catch (err) {
     next(err);
@@ -228,6 +250,251 @@ coursesRouter.get("/progress", requireRoles("STUDENT", "TUTOR", "PARENT", "ADMIN
         submittedAt: s.submitted_at ? s.submitted_at.toISOString() : null,
       })),
     });
+  } catch (err) {
+    next(err);
+  }
+});
+
+coursesRouter.get("/submissions/pending", requireRoles("TUTOR", "ADMIN"), async (_req: AuthedRequest, res: Response, next: NextFunction) => {
+  try {
+    const submissions = await prisma.submissions.findMany({
+      where: { status: "PENDING" },
+      orderBy: { created_at: "asc" },
+      take: 100,
+      include: { student: { select: { id: true, email: true } } },
+    });
+    res.json({
+      submissions: submissions.map((s) => ({
+        id: s.id,
+        lessonId: s.lesson_id,
+        studentId: s.student_id,
+        studentEmail: s.student.email,
+        status: s.status,
+        submittedAt: s.submitted_at ? s.submitted_at.toISOString() : null,
+      })),
+    });
+  } catch (err) {
+    next(err);
+  }
+});
+
+const gradeSchema = z.object({
+  score: z.number().min(0),
+  status: z.enum(["GRADED", "RETURNED"]).optional(),
+  feedback: z.unknown().optional(),
+});
+
+coursesRouter.patch("/submissions/:id/grade", requireRoles("TUTOR", "ADMIN"), async (req: AuthedRequest, res: Response, next: NextFunction) => {
+  try {
+    const parsed = gradeSchema.safeParse(req.body);
+    if (!parsed.success) return next(badRequest("Invalid request body", parsed.error.issues));
+    const submission = await prisma.submissions.findUnique({ where: { id: req.params.id } });
+    if (!submission) throw notFound("Submission not found");
+    const graded = await prisma.submissions.update({
+      where: { id: submission.id },
+      data: {
+        score: parsed.data.score,
+        status: parsed.data.status ?? "GRADED",
+        feedback: (parsed.data.feedback ?? null) as never,
+        graded_at: new Date(),
+      },
+    });
+    const body: SubmissionGradeResponse = {
+      id: graded.id,
+      lessonId: graded.lesson_id,
+      studentId: graded.student_id,
+      score: graded.score,
+      status: graded.status,
+      feedback: (graded.feedback ?? null) as never,
+      gradedAt: graded.graded_at ? graded.graded_at.toISOString() : null,
+    };
+    await notify(graded.student_id, {
+      title: "Submission graded",
+      body: `Your submission scored ${graded.score ?? 0}.`,
+    });
+    res.json(body);
+  } catch (err) {
+    next(err);
+  }
+});
+
+// ---------------------------------------------------------------------------
+// Module CRUD
+// ---------------------------------------------------------------------------
+
+const moduleCreateSchema = z.object({
+  courseId: z.string().min(1, "courseId is required"),
+  title: z.string().trim().min(1, "title is required").max(200),
+  order: z.number().int().min(0),
+  contentUrl: z.string().url().optional(),
+  videoUrl: z.string().url().optional(),
+});
+
+const moduleUpdateSchema = z.object({
+  title: z.string().trim().min(1).max(200).optional(),
+  order: z.number().int().min(0).optional(),
+  contentUrl: z.string().url().optional().nullable(),
+  videoUrl: z.string().url().optional().nullable(),
+});
+
+coursesRouter.post("/modules", requireRoles("ADMIN"), async (req: AuthedRequest, res: Response, next: NextFunction) => {
+  try {
+    const parsed = moduleCreateSchema.safeParse(req.body);
+    if (!parsed.success) return next(badRequest("Invalid request body", parsed.error.issues));
+    const course = await prisma.courses.findUnique({ where: { id: parsed.data.courseId } });
+    if (!course) throw notFound("Course not found");
+    const mod = await prisma.modules.create({
+      data: {
+        course_id: parsed.data.courseId,
+        title: parsed.data.title,
+        order: parsed.data.order,
+        content_url: parsed.data.contentUrl ?? null,
+        video_url: parsed.data.videoUrl ?? null,
+      },
+    });
+    res.status(201).json(moduleOut(mod));
+  } catch (err) {
+    next(err);
+  }
+});
+
+coursesRouter.put("/modules/:id", requireRoles("ADMIN"), async (req: AuthedRequest, res: Response, next: NextFunction) => {
+  try {
+    const parsed = moduleUpdateSchema.safeParse(req.body);
+    if (!parsed.success) return next(badRequest("Invalid request body", parsed.error.issues));
+    const mod = await prisma.modules.findUnique({ where: { id: req.params.id } });
+    if (!mod) throw notFound("Module not found");
+    const data: Record<string, unknown> = {};
+    if (parsed.data.title !== undefined) data.title = parsed.data.title;
+    if (parsed.data.order !== undefined) data.order = parsed.data.order;
+    if (parsed.data.contentUrl !== undefined) data.content_url = parsed.data.contentUrl;
+    if (parsed.data.videoUrl !== undefined) data.video_url = parsed.data.videoUrl;
+    const updated = await prisma.modules.update({ where: { id: mod.id }, data: data as never });
+    res.json(moduleOut(updated));
+  } catch (err) {
+    next(err);
+  }
+});
+
+coursesRouter.delete("/modules/:id", requireRoles("ADMIN"), async (req: AuthedRequest, res: Response, next: NextFunction) => {
+  try {
+    const mod = await prisma.modules.findUnique({ where: { id: req.params.id }, include: { lessons: true } });
+    if (!mod) throw notFound("Module not found");
+    if (mod.lessons.length > 0) return next(badRequest("Cannot delete module with existing lessons"));
+    await prisma.modules.delete({ where: { id: mod.id } });
+    res.status(204).send("");
+  } catch (err) {
+    next(err);
+  }
+});
+
+// ---------------------------------------------------------------------------
+// Item CRUD
+// ---------------------------------------------------------------------------
+
+const itemCreateSchema = z.object({
+  assessmentId: z.string().min(1, "assessmentId is required"),
+  question: z.unknown(),
+  options: z.array(z.unknown()).optional(),
+  correctAnswer: z.array(z.unknown()).optional(),
+  points: z.number().min(0),
+  difficulty: z.number().int().min(0),
+  explanation: z.string().optional(),
+});
+
+const itemUpdateSchema = z.object({
+  question: z.unknown().optional(),
+  options: z.array(z.unknown()).optional(),
+  correctAnswer: z.array(z.unknown()).optional(),
+  points: z.number().min(0).optional(),
+  difficulty: z.number().int().min(0).optional(),
+  explanation: z.string().optional().nullable(),
+});
+
+coursesRouter.post("/items", requireRoles("ADMIN"), async (req: AuthedRequest, res: Response, next: NextFunction) => {
+  try {
+    const parsed = itemCreateSchema.safeParse(req.body);
+    if (!parsed.success) return next(badRequest("Invalid request body", parsed.error.issues));
+    const assessment = await prisma.assessments.findUnique({ where: { id: parsed.data.assessmentId } });
+    if (!assessment) throw notFound("Assessment not found");
+    const item = await prisma.items.create({
+      data: {
+        assessment_id: parsed.data.assessmentId,
+        question: parsed.data.question as never,
+        options: (parsed.data.options ?? []) as never,
+        correct_answer: (parsed.data.correctAnswer ?? []) as never,
+        points: parsed.data.points,
+        difficulty: parsed.data.difficulty,
+        explanation: parsed.data.explanation ?? null,
+      },
+    });
+    res.status(201).json({
+      id: item.id,
+      assessmentId: item.assessment_id,
+      question: item.question,
+      options: item.options,
+      correctAnswer: item.correct_answer,
+      points: item.points,
+      difficulty: item.difficulty,
+      explanation: item.explanation,
+    });
+  } catch (err) {
+    next(err);
+  }
+});
+
+coursesRouter.put("/items/:id", requireRoles("ADMIN"), async (req: AuthedRequest, res: Response, next: NextFunction) => {
+  try {
+    const parsed = itemUpdateSchema.safeParse(req.body);
+    if (!parsed.success) return next(badRequest("Invalid request body", parsed.error.issues));
+    const item = await prisma.items.findUnique({ where: { id: req.params.id } });
+    if (!item) throw notFound("Item not found");
+    const data: Record<string, unknown> = {};
+    if (parsed.data.question !== undefined) data.question = parsed.data.question;
+    if (parsed.data.options !== undefined) data.options = parsed.data.options;
+    if (parsed.data.correctAnswer !== undefined) data.correct_answer = parsed.data.correctAnswer;
+    if (parsed.data.points !== undefined) data.points = parsed.data.points;
+    if (parsed.data.difficulty !== undefined) data.difficulty = parsed.data.difficulty;
+    if (parsed.data.explanation !== undefined) data.explanation = parsed.data.explanation;
+    const updated = await prisma.items.update({ where: { id: item.id }, data: data as never });
+    res.json({
+      id: updated.id,
+      assessmentId: updated.assessment_id,
+      question: updated.question,
+      options: updated.options,
+      correctAnswer: updated.correct_answer,
+      points: updated.points,
+      difficulty: updated.difficulty,
+      explanation: updated.explanation,
+    });
+  } catch (err) {
+    next(err);
+  }
+});
+
+coursesRouter.delete("/items/:id", requireRoles("ADMIN"), async (req: AuthedRequest, res: Response, next: NextFunction) => {
+  try {
+    const item = await prisma.items.findUnique({ where: { id: req.params.id } });
+    if (!item) throw notFound("Item not found");
+    await prisma.items.delete({ where: { id: item.id } });
+    res.status(204).send("");
+  } catch (err) {
+    next(err);
+  }
+});
+
+// ---------------------------------------------------------------------------
+// Certificates (Phase 4 placeholder)
+// ---------------------------------------------------------------------------
+
+coursesRouter.get("/certificates/:courseId/:userId", requireRoles("ADMIN", "TUTOR", "STUDENT", "PARENT"), async (req: AuthedRequest, res: Response, next: NextFunction) => {
+  try {
+    // Only allow users to view their own certificates unless ADMIN/TUTOR
+    if (req.user!.role !== "ADMIN" && req.user!.role !== "TUTOR" && req.user!.id !== req.params.userId) {
+      throw notFound("Certificate not found");
+    }
+    // Phase 4: certificate generation logic
+    res.status(501).json({ error: { code: "NOT_IMPLEMENTED", message: "Certificate generation will be implemented in Phase 4" } });
   } catch (err) {
     next(err);
   }

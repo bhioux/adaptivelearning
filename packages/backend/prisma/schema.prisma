@@ -24,6 +24,9 @@ model users {
   email                String                @unique
   password_hash        String
   role                 Role
+  display_name         String?               @map("display_name")
+  avatar_url           String?               @map("avatar_url")
+  email_verified       Boolean               @default(false) @map("email_verified")
   totp_secret          String?
   is_totp_enabled      Boolean               @default(false)
   created_at           DateTime              @default(now())
@@ -39,6 +42,37 @@ model users {
   social_feed_prefs    social_feed_prefs[]
   parent_sneak_peek_logs parent_sneak_peek_logs[]
   refresh_tokens       refresh_tokens[]
+  email_verification_tokens email_verification_tokens[]
+  password_reset_tokens password_reset_tokens[]
+  proctoring_sessions  proctoring_sessions[]
+  notifications       notifications[]
+  notification_prefs  notification_prefs[]
+}
+
+model email_verification_tokens {
+  id         String    @id @default(uuid())
+  user_id    String    @map("user_id")
+  token_hash String    @unique @map("token_hash")
+  expires_at DateTime  @map("expires_at")
+  used_at    DateTime? @map("used_at")
+  created_at DateTime  @default(now())
+
+  user users @relation(fields: [user_id], references: [id])
+
+  @@index([user_id])
+}
+
+model password_reset_tokens {
+  id         String    @id @default(uuid())
+  user_id    String    @map("user_id")
+  token_hash String    @unique @map("token_hash")
+  expires_at DateTime  @map("expires_at")
+  used_at    DateTime? @map("used_at")
+  created_at DateTime  @default(now())
+
+  user users @relation(fields: [user_id], references: [id])
+
+  @@index([user_id])
 }
 
 model parent_student_map {
@@ -301,4 +335,56 @@ model class_enrollments {
   user        users       @relation(fields: [user_id], references: [id])
 
   @@unique([class_id, user_id])
+}
+
+model proctoring_sessions {
+  id              String    @id @default(uuid())
+  user_id         String    @map("user_id")
+  lesson_id       String?   @map("lesson_id")
+  status          String    @default("ACTIVE")
+  integrity_score Float     @default(100) @map("integrity_score")
+  started_at      DateTime  @default(now()) @map("started_at")
+  ended_at        DateTime? @map("ended_at")
+
+  user      users                   @relation(fields: [user_id], references: [id])
+  incidents proctoring_incidents[]
+
+  @@index([user_id])
+}
+
+model proctoring_incidents {
+  id         String   @id @default(uuid())
+  session_id String   @map("session_id")
+  type       String
+  severity   Float    @default(1)
+  created_at DateTime @default(now()) @map("created_at")
+
+  session proctoring_sessions @relation(fields: [session_id], references: [id])
+
+  @@index([session_id])
+}
+
+model notifications {
+  id         String    @id @default(uuid())
+  user_id    String    @map("user_id")
+  channel    String    @default("in_app")
+  title      String
+  body       String    @default("")
+  read_at    DateTime? @map("read_at")
+  created_at DateTime  @default(now()) @map("created_at")
+
+  user users @relation(fields: [user_id], references: [id])
+
+  @@index([user_id, read_at])
+}
+
+model notification_prefs {
+  id         String   @id @default(uuid())
+  user_id    String   @unique @map("user_id")
+  channels   Json     @default("[]")
+  muted      Json     @default("[]")
+  created_at DateTime @default(now()) @map("created_at")
+  updated_at DateTime @updatedAt @map("updated_at")
+
+  user users @relation(fields: [user_id], references: [id])
 }

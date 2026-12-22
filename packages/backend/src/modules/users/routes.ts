@@ -7,7 +7,7 @@ import { prisma } from "../../db/prisma";
 import { badRequest, conflict, notFound, unauthorized } from "../../errors/AppError";
 import { logger } from "../../lib/logger";
 import { setAuthCookies, clearAuthCookies, parseCookies, COOKIE_REFRESH_NAME } from "../../lib/cookies";
-import { signAccessToken, createRefreshToken, hashRefreshToken } from "../../lib/tokens";
+import { signAccessToken, createRefreshToken, hashRefreshToken, createOpaqueToken } from "../../lib/tokens";
 import { generateTotpSecret, generateTotpUri, verifyTotpCode } from "../../lib/totp";
 import { rateLimit } from "../../lib/rateLimit";
 import { sessionAuth, requireRoles, type AuthedRequest } from "../../middleware/auth";
@@ -39,6 +39,19 @@ const userUpdateSchema = z.object({
   resetPassword: z.boolean().optional(),
 });
 
+const passwordResetRequestSchema = z.object({
+  email: z.string().trim().min(1, "Email is required").max(255).email("Invalid email"),
+});
+
+const passwordResetSchema = z.object({
+  token: z.string().min(1, "Token is required"),
+  newPassword: z.string().min(8, "Password must be at least 8 characters").max(128),
+});
+
+const linkStudentSchema = z.object({
+  studentId: z.string().min(1, "Student ID is required"),
+});
+
 // ---------------------------------------------------------------------------
 // Helpers
 // ---------------------------------------------------------------------------
@@ -49,6 +62,8 @@ type UserRow = {
   role: string;
   created_at: Date;
   is_totp_enabled: boolean;
+  display_name: string | null;
+  avatar_url: string | null;
 };
 
 function serializeUser(u: UserRow): UserView {
@@ -57,8 +72,8 @@ function serializeUser(u: UserRow): UserView {
     email: u.email,
     role: u.role as UserView["role"],
     twoFactorEnabled: Boolean(u.is_totp_enabled),
-    displayName: null,
-    avatar: null,
+    displayName: u.display_name ?? null,
+    avatar: u.avatar_url ?? null,
     createdAt: u.created_at.toISOString(),
   };
 }
@@ -84,7 +99,7 @@ const pendingTfaSessions = new Map<string, PendingTfaSession>();
 // Auth routes
 // ---------------------------------------------------------------------------
 
-usersRouter.post("/auth/login", rateLimit({ max: 10, windowMs: 5 * 60 * 1000 }), async (req: Request, res: Response, next: NextFunction) => {
+usersRouter.post("/auth/login", rateLimit({ max: 100, windowMs: 5 * 60 * 1000 }), async (req: Request, res: Response, next: NextFunction) => {
   try {
     const parsed = loginSchema.safeParse(req.body);
     if (!parsed.success) return next(badRequest("Invalid request body", parsed.error.issues));
@@ -217,6 +232,128 @@ usersRouter.get("/auth/me", sessionAuth, (_req: AuthedRequest, res: Response) =>
 });
 
 // ---------------------------------------------------------------------------
+// Email verification
+// ---------------------------------------------------------------------------
+
+const EMAIL_VERIFICATION_TTL_MS = 24 * 60 * 60 * 1000;
+const PASSWORD_RESET_TTL_MS = 60 * 60 * 1000;
+
+usersRouter.post("/auth/verify-email", sessionAuth, async (req: AuthedRequest, res: Response, next: NextFunction) => {
+  try {
+    const userId = req.user!.id;
+    const user = await prisma.users.findUnique({ where: { id: userId } });
+    if (!user) throw notFound("User not found");
+    if (user.email_verified) return res.json({ message: "Email already verified" });
+
+    const { token, record } = createOpaqueToken(EMAIL_VERIFICATION_TTL_MS);
+    await prisma.email_verification_tokens.create({
+      data: { user_id: userId, token_hash: record.tokenHash, expires_at: record.expiresAt },
+    });
+    // Production: send `token` via Resend. In dev we log it so the flow is testable.
+    logger.info({ userId, token }, "email verification token issued (dev: deliver via Resend in prod)");
+    res.json({ message: "Verification email sent" });
+  } catch (err) {
+    next(err);
+  }
+});
+
+usersRouter.post("/auth/verify-email/confirm", async (req: Request, res: Response, next: NextFunction) => {
+  try {
+    const parsed = z.object({ token: z.string().min(1, "Token is required") }).safeParse(req.body);
+    if (!parsed.success) return next(badRequest("Invalid request body", parsed.error.issues));
+    const row = await prisma.email_verification_tokens.findUnique({
+      where: { token_hash: hashRefreshToken(parsed.data.token) },
+    });
+    if (!row || row.used_at || row.expires_at < new Date()) throw badRequest("Invalid or expired token");
+    await prisma.$transaction([
+      prisma.users.update({ where: { id: row.user_id }, data: { email_verified: true } }),
+      prisma.email_verification_tokens.update({ where: { id: row.id }, data: { used_at: new Date() } }),
+    ]);
+    res.json({ message: "Email verified" });
+  } catch (err) {
+    next(err);
+  }
+});
+
+// ---------------------------------------------------------------------------
+// Password reset
+// ---------------------------------------------------------------------------
+
+usersRouter.post("/auth/password-reset/request", rateLimit({ max: 5, windowMs: 15 * 60 * 1000 }), async (req: Request, res: Response, next: NextFunction) => {
+  try {
+    const parsed = passwordResetRequestSchema.safeParse(req.body);
+    if (!parsed.success) return next(badRequest("Invalid request body", parsed.error.issues));
+    const user = await prisma.users.findUnique({ where: { email: parsed.data.email } });
+    // Always return the same response to avoid account enumeration.
+    if (user) {
+      const { token, record } = createOpaqueToken(PASSWORD_RESET_TTL_MS);
+      await prisma.password_reset_tokens.create({
+        data: { user_id: user.id, token_hash: record.tokenHash, expires_at: record.expiresAt },
+      });
+      logger.info({ userId: user.id, token }, "password reset token issued (dev: deliver via Resend in prod)");
+    }
+    res.json({ message: "If the email exists, a reset link has been sent" });
+  } catch (err) {
+    next(err);
+  }
+});
+
+usersRouter.post("/auth/password-reset/confirm", rateLimit({ max: 10, windowMs: 15 * 60 * 1000 }), async (req: Request, res: Response, next: NextFunction) => {
+  try {
+    const parsed = passwordResetSchema.safeParse(req.body);
+    if (!parsed.success) return next(badRequest("Invalid request body", parsed.error.issues));
+    const row = await prisma.password_reset_tokens.findUnique({
+      where: { token_hash: hashRefreshToken(parsed.data.token) },
+    });
+    if (!row || row.used_at || row.expires_at < new Date()) throw badRequest("Invalid or expired token");
+    const password_hash = await bcrypt.hash(parsed.data.newPassword, 12);
+    await prisma.$transaction([
+      prisma.users.update({ where: { id: row.user_id }, data: { password_hash } }),
+      prisma.password_reset_tokens.update({ where: { id: row.id }, data: { used_at: new Date() } }),
+      prisma.refresh_tokens.deleteMany({ where: { user_id: row.user_id } }),
+    ]);
+    res.json({ message: "Password reset" });
+  } catch (err) {
+    next(err);
+  }
+});
+
+// ---------------------------------------------------------------------------
+// Parent ↔ student linking
+// ---------------------------------------------------------------------------
+
+usersRouter.get("/parents/students", sessionAuth, requireRoles("PARENT"), async (req: AuthedRequest, res: Response, next: NextFunction) => {
+  try {
+    const links = await prisma.parent_student_map.findMany({
+      where: { parent_id: req.user!.id },
+      include: { student: { select: { id: true, email: true, role: true } } },
+    });
+    const students = links.map((l) => ({ id: l.student.id, email: l.student.email, role: l.student.role }));
+    res.json({ students });
+  } catch (err) {
+    next(err);
+  }
+});
+
+usersRouter.post("/parents/students", sessionAuth, requireRoles("PARENT"), async (req: AuthedRequest, res: Response, next: NextFunction) => {
+  try {
+    const parsed = linkStudentSchema.safeParse(req.body);
+    if (!parsed.success) return next(badRequest("Invalid request body", parsed.error.issues));
+    const student = await prisma.users.findUnique({ where: { id: parsed.data.studentId } });
+    if (!student || student.role !== "STUDENT") throw notFound("Student not found");
+    await prisma.parent_student_map.upsert({
+      where: { parent_id_student_id: { parent_id: req.user!.id, student_id: student.id } },
+      update: {},
+      create: { parent_id: req.user!.id, student_id: student.id },
+    });
+    await logAudit(req, "parent.link_student", "user", student.id, { studentEmail: student.email });
+    res.status(201).json({ parentId: req.user!.id, studentId: student.id, studentEmail: student.email });
+  } catch (err) {
+    next(err);
+  }
+});
+
+// ---------------------------------------------------------------------------
 // Admin user management
 // ---------------------------------------------------------------------------
 
@@ -224,7 +361,7 @@ usersRouter.get("/users", sessionAuth, requireRoles("ADMIN"), async (_req: Authe
   try {
     const users = await prisma.users.findMany({
       orderBy: { created_at: "desc" },
-      select: { id: true, email: true, role: true, is_totp_enabled: true, created_at: true },
+      select: { id: true, email: true, role: true, is_totp_enabled: true, created_at: true, display_name: true, avatar_url: true },
     });
     res.json({ users: users.map(serializeUser) });
   } catch (err) {

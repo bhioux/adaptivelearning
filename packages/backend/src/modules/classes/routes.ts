@@ -2,11 +2,13 @@ import { Router, type Response, type NextFunction } from "express";
 import { z } from "zod";
 import { AppError, notFound, badRequest } from "../../errors/AppError";
 import { prisma } from "../../db/prisma";
-import { requireRoles, type AuthedRequest } from "../../middleware/auth";
+import { sessionAuth, requireRoles, type AuthedRequest } from "../../middleware/auth";
+import type { ClassEnrollmentResponse } from "@al/shared";
 type ClassModel = NonNullable<Awaited<ReturnType<typeof prisma.classes.findFirst>>>;
 type ClassArmModel = NonNullable<Awaited<ReturnType<typeof prisma.class_arms.findFirst>>>;
 
 export const classesRouter: Router = Router();
+classesRouter.use(sessionAuth);
 
 // --- response serializers ---
 
@@ -124,6 +126,72 @@ classesRouter.delete("/class_arms/:id", requireRoles("ADMIN"), async (req: Authe
   }
 });
 
+classesRouter.get("/classes/:id/enrollments", requireRoles("ADMIN", "TUTOR"), async (req: AuthedRequest, res: Response, next: NextFunction) => {
+  try {
+    const cls = await prisma.classes.findUnique({ where: { id: req.params.id } });
+    if (!cls) throw notFound("Class not found");
+    const enrollments = await prisma.class_enrollments.findMany({
+      where: { class_id: cls.id },
+      include: { user: { select: { id: true, email: true, role: true, display_name: true } } },
+      orderBy: { enrolled_at: "asc" },
+    });
+    res.json({
+      enrollments: enrollments.map((e) => ({
+        id: e.id,
+        classId: e.class_id,
+        userId: e.user_id,
+        enrolledAt: e.enrolled_at.toISOString(),
+        user: { id: e.user.id, email: e.user.email, role: e.user.role, displayName: e.user.display_name },
+      })),
+    });
+  } catch (err) {
+    next(err);
+  }
+});
+
+const enrollmentSchema = z.object({ userId: z.string().min(1, "userId is required") });
+
+classesRouter.post("/classes/:id/enrollments", requireRoles("ADMIN"), async (req: AuthedRequest, res: Response, next: NextFunction) => {
+  try {
+    const parsed = enrollmentSchema.safeParse(req.body);
+    if (!parsed.success) return next(badRequest("Invalid request body", parsed.error.issues));
+    const cls = await prisma.classes.findUnique({ where: { id: req.params.id } });
+    if (!cls) throw notFound("Class not found");
+    const user = await prisma.users.findUnique({ where: { id: parsed.data.userId } });
+    if (!user) throw notFound("User not found");
+    const enrollment = await prisma.class_enrollments.upsert({
+      where: { class_id_user_id: { class_id: cls.id, user_id: user.id } },
+      update: {},
+      create: { class_id: cls.id, user_id: user.id },
+      include: { user: { select: { id: true, email: true, role: true, display_name: true } } },
+    });
+    await logAuditFromReq(req, "class.enroll", "class", cls.id, { userId: user.id });
+    await notify(user.id, { title: "Class enrollment", body: `You were enrolled in ${cls.name}.` });
+    const body: ClassEnrollmentResponse = {
+      id: enrollment.id,
+      classId: enrollment.class_id,
+      userId: enrollment.user_id,
+      enrolledAt: enrollment.enrolled_at.toISOString(),
+      user: { id: enrollment.user.id, email: enrollment.user.email, role: enrollment.user.role, displayName: enrollment.user.display_name },
+    };
+    res.status(201).json(body);
+  } catch (err) {
+    next(err);
+  }
+});
+
+classesRouter.delete("/classes/:id/enrollments/:userId", requireRoles("ADMIN"), async (req: AuthedRequest, res: Response, next: NextFunction) => {
+  try {
+    const cls = await prisma.classes.findUnique({ where: { id: req.params.id } });
+    if (!cls) throw notFound("Class not found");
+    await prisma.class_enrollments.deleteMany({ where: { class_id: cls.id, user_id: req.params.userId } });
+    res.status(204).send("");
+  } catch (err) {
+    next(err);
+  }
+});
+
 import { logAudit as logAuditFromReq } from "../../lib/audit";
+import { notify } from "../../lib/notify";
 export { prisma };
 export type { Role } from "@al/shared";
