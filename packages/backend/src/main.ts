@@ -13,6 +13,9 @@ import { socialRouter } from "./modules/social/routes";
 import { billingRouter } from "./modules/billing/routes";
 import { newsRouter } from "./modules/news/routes";
 import { proctoringRouter } from "./modules/proctoring/routes";
+import { interopRouter } from "./modules/interop/routes";
+import { adaptiveRouter } from "./modules/adaptive/routes";
+import { notificationsRouter } from "./modules/notifications/routes";
 import { startWorkers } from "./jobs";
 import { initSentry } from "./observability/sentry";
 import { initOtel } from "./observability/otel";
@@ -36,7 +39,10 @@ app.use("/api/v1", coursesRouter);
 app.use("/api/v1", socialRouter);
 app.use("/api/v1", billingRouter);
 app.use("/api/v1", newsRouter);
-app.use("/api/v1", proctoringRouter);
+  app.use("/api/v1", proctoringRouter);
+  app.use("/api/v1", interopRouter);
+  app.use("/api/v1", adaptiveRouter);
+  app.use("/api/v1", notificationsRouter);
 
 app.use(errorHandler);
 

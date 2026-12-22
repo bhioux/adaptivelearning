@@ -1,0 +1,41 @@
+{
+  "id": "FEAT-002",
+  "type": "feat",
+  "description": "Initialize React web frontend (apps/web) with Vite + React + TypeScript, add dependencies (React Router, TanStack Query, Tailwind CSS), create app structure (layouts, pages, components, hooks, lib), implement design tokens and base components following ui-prototype patterns, and build authentication pages (login, 2FA verification, register).",
+  "status": "pending",
+  "steps": [
+    "1. Initialize Vite project in apps/web: Update package.json with scripts (dev, build, preview, typecheck, lint), add dependencies: react, react-dom, react-router-dom, @tanstack/react-query, tailwindcss, postcss, autoprefixer. Create vite.config.ts, tailwind.config.js, postcss.config.js, tsconfig.json, index.html with root div.",
+    "2. Create directory structure: src/layouts/ (MainLayout, AuthLayout, DashboardLayout), src/pages/ (auth/, dashboard/, courses/, live/), src/components/ (ui/, forms/, shared/), src/hooks/, src/lib/ (api.ts, utils.ts, auth.ts), src/styles/ (globals.css with Tailwind imports and design tokens from ui-prototype/design-tokens.css converted to CSS variables).",
+    "3. In src/lib/api.ts: Create API client with fetch wrapper, base URL from VITE_API_URL env, auth token handling from localStorage/cookies, error parsing for AppError format. In src/lib/auth.ts: Create auth utilities (token storage, logout, isAuthenticated check).",
+    "4. In src/hooks/: Create useAuth hook (check if user is authenticated, get current user, login, logout), useApi hook (wrapper for TanStack Query fetches), useToast hook (toast notifications following ui-prototype patterns).",
+    "5. In src/components/ui/: Create base components following ui-prototype/styles.css patterns: Button (variants: primary, secondary, ghost, danger), Input (with label, error state), Card (with header, body, footer), Badge (status indicators), Modal (dialog overlay), Toast (notification system), Spinner (loading indicator), Progress (progress bar). Use Tailwind classes that match the design tokens from ui-prototype/design-tokens.css.",
+    "6. In src/layouts/AuthLayout.tsx: Simple centered layout for auth pages. In src/layouts/MainLayout.tsx: Header with brand, navigation, user menu, theme toggle (following ui-prototype/shell.js patterns). In src/layouts/DashboardLayout.tsx: MainLayout + sidebar navigation based on user role.",
+    "7. In src/pages/auth/LoginPage.tsx: Login form with email/password, submit to POST /api/v1/auth/login, handle 2FA required response (redirect to 2FA page), store tokens on success. Display error messages from API.",
+    "8. In src/pages/auth/TwoFactorPage.tsx: 2FA code input form, submit to POST /api/v1/auth/verify-2fa with sessionId and code, handle success/failure. Redirect to dashboard on success.",
+    "9. In src/pages/auth/RegisterPage.tsx: Admin-only user creation page (link to existing POST /api/v1/users endpoint), form with email, password, role selection, display_name. Only accessible to ADMIN role.",
+    "10. In src/App.tsx: Set up React Router with routes: /login, /verify-2fa, /register (protected ADMIN), /dashboard/* (protected), /courses/* (protected), /live/* (protected). Wrap with TanStack Query Provider. Implement ProtectedRoute component that checks auth status and role requirements.",
+    "11. In src/main.tsx: Entry point that renders App, sets up React StrictMode.",
+    "12. Update apps/web/package.json with proper workspace dependencies: @al/shared as workspace:*."
+  ],
+  "acceptance_criteria": [
+    "Vite dev server starts successfully with 'pnpm --filter @al/web dev'",
+    "Build succeeds with 'pnpm --filter @al/web build'",
+    "Login page renders with correct styling matching ui-prototype aesthetic",
+    "Login form submits to backend API and handles success/error responses",
+    "2FA page displays when login returns tfaRequired: true",
+    "Protected routes redirect to /login when not authenticated",
+    "Role-based routes show 403 for insufficient permissions",
+    "Design tokens from ui-prototype are correctly implemented as Tailwind theme",
+    "Base components (Button, Input, Card, Badge) match ui-prototype visual design",
+    "pnpm build succeeds for the entire monorepo",
+    "pnpm lint passes"
+  ],
+  "verification": [
+    "Run 'pnpm --filter @al/web dev' and confirm Vite starts without errors",
+    "Run 'pnpm build' and confirm all packages build successfully",
+    "Run 'pnpm lint' and confirm no linting errors",
+    "Open browser to http://localhost:5173/login and verify login page renders correctly"
+  ],
+  "blocked_reason": null,
+  "findings": ""
+}

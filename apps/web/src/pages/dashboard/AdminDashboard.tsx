@@ -1,0 +1,323 @@
+/**
+ * Admin Dashboard — Users, Classes, Audit Log, Work Logs tabs.
+ */
+
+import { useState } from "react";
+import { Link } from "react-router-dom";
+import { DashboardLayout } from "../../layouts/DashboardLayout";
+import { Card, CardHeader, CardBody, Spinner, Button } from "../../components/ui";
+import { useApiQuery } from "../../hooks/useApi";
+import { api, AppError } from "../../lib/api";
+import type { UserAdmin, AuditLogEntry, TutorWorkLog } from "@al/shared";
+
+interface ClassArm {
+  id: string;
+  armName: string;
+  enrollments?: unknown[];
+  enrollmentCount?: number;
+}
+
+interface ClassItem {
+  id: string;
+  title?: string;
+  name?: string;
+  arms?: ClassArm[];
+}
+
+type Tab = "users" | "classes" | "audit" | "worklogs";
+
+export function AdminDashboard() {
+  const [activeTab, setActiveTab] = useState<Tab>("users");
+  const [expandedClass, setExpandedClass] = useState<string | null>(null);
+
+  const users = useApiQuery<UserAdmin[]>(["users"], "/api/v1/users", {
+    enabled: activeTab === "users",
+  });
+  const classes = useApiQuery<ClassItem[]>(["classes"], "/api/v1/classes", {
+    enabled: activeTab === "classes",
+  });
+  const auditLogs = useApiQuery<AuditLogEntry[]>(["audit", "logs"], "/api/v1/audit/logs", {
+    enabled: activeTab === "audit",
+  });
+  const workLogs = useApiQuery<TutorWorkLog[]>(["billing", "work-logs"], "/api/v1/billing/work-logs", {
+    enabled: activeTab === "worklogs",
+  });
+
+  const [deletingId, setDeletingId] = useState<string | null>(null);
+  const [verifyingId, setVerifyingId] = useState<string | null>(null);
+  const [actionError, setActionError] = useState("");
+
+  const handleDeleteUser = async (id: string, email: string) => {
+    if (!window.confirm(`Delete user ${email}? This cannot be undone.`)) return;
+    setDeletingId(id);
+    setActionError("");
+    try {
+      await api.delete(`/api/v1/users/${id}`);
+      users.refetch();
+    } catch (err) {
+      const message = err instanceof AppError ? err.message : "Failed to delete user.";
+      setActionError(message);
+    } finally {
+      setDeletingId(null);
+    }
+  };
+
+  const handleVerifyLog = async (id: string) => {
+    setVerifyingId(id);
+    setActionError("");
+    try {
+      await api.put(`/api/v1/billing/work-logs/${id}/verify`);
+      workLogs.refetch();
+    } catch (err) {
+      const message = err instanceof AppError ? err.message : "Failed to verify work log.";
+      setActionError(message);
+    } finally {
+      setVerifyingId(null);
+    }
+  };
+
+  const tabs: { key: Tab; label: string }[] = [
+    { key: "users", label: "Users" },
+    { key: "classes", label: "Classes" },
+    { key: "audit", label: "Audit Log" },
+    { key: "worklogs", label: "Work Logs" },
+  ];
+
+  return (
+    <DashboardLayout>
+      <h1 className="text-heading-lg font-bold text-text mb-6">Admin Dashboard</h1>
+
+      {/* Tab bar */}
+      <div className="flex gap-1 border-b border-border mb-6">
+        {tabs.map((tab) => (
+          <button
+            key={tab.key}
+            onClick={() => { setActiveTab(tab.key); setActionError(""); }}
+            className={`px-4 py-2 text-body-sm font-medium transition-colors border-b-2 -mb-px ${
+              activeTab === tab.key
+                ? "border-primary text-text"
+                : "border-transparent text-text-muted hover:text-text"
+            }`}
+          >
+            {tab.label}
+          </button>
+        ))}
+      </div>
+
+      {actionError && (
+        <div className="mb-4 p-3 rounded-md bg-[rgba(220,53,69,0.12)] text-danger text-body-sm">
+          {actionError}
+        </div>
+      )}
+
+      {/* Users Tab */}
+      {activeTab === "users" && (
+        <Card>
+          <CardHeader className="flex items-center justify-between">
+            <h2 className="text-heading-sm font-semibold text-text">Users</h2>
+            <Link to="/register">
+              <Button size="sm">Create User</Button>
+            </Link>
+          </CardHeader>
+          <CardBody>
+            {users.isLoading && <div className="flex justify-center py-4"><Spinner /></div>}
+            {users.isError && <p className="text-danger text-body-sm">Failed to load users.</p>}
+            {users.data && (
+              <div className="overflow-x-auto">
+                <table className="w-full text-body-sm">
+                  <thead>
+                    <tr className="border-b border-border-subtle text-text-muted text-left">
+                      <th className="pb-2 pr-4 font-medium">Email</th>
+                      <th className="pb-2 pr-4 font-medium">Role</th>
+                      <th className="pb-2 pr-4 font-medium">Display Name</th>
+                      <th className="pb-2 pr-4 font-medium">Created At</th>
+                      <th className="pb-2 font-medium">Actions</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {users.data.map((u) => (
+                      <tr key={u.id} className="border-b border-border-subtle last:border-0">
+                        <td className="py-2 pr-4 text-text">{u.email}</td>
+                        <td className="py-2 pr-4 text-text-muted">{u.role}</td>
+                        <td className="py-2 pr-4 text-text-muted">{u.displayName ?? "—"}</td>
+                        <td className="py-2 pr-4 text-text-muted">
+                          {new Date(u.createdAt).toLocaleDateString()}
+                        </td>
+                        <td className="py-2">
+                          <Button
+                            size="sm"
+                            variant="danger"
+                            disabled={deletingId === u.id}
+                            onClick={() => handleDeleteUser(u.id, u.email)}
+                          >
+                            {deletingId === u.id ? "Deleting..." : "Delete"}
+                          </Button>
+                        </td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            )}
+          </CardBody>
+        </Card>
+      )}
+
+      {/* Classes Tab */}
+      {activeTab === "classes" && (
+        <Card>
+          <CardHeader>
+            <h2 className="text-heading-sm font-semibold text-text">Classes</h2>
+          </CardHeader>
+          <CardBody>
+            {classes.isLoading && <div className="flex justify-center py-4"><Spinner /></div>}
+            {classes.isError && <p className="text-danger text-body-sm">Failed to load classes.</p>}
+            {classes.data && (
+              <div className="overflow-x-auto">
+                <table className="w-full text-body-sm">
+                  <thead>
+                    <tr className="border-b border-border-subtle text-text-muted text-left">
+                      <th className="pb-2 pr-4 font-medium">Class ID</th>
+                      <th className="pb-2 pr-4 font-medium">Title</th>
+                      <th className="pb-2 font-medium">Arms</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {classes.data.map((cls) => (
+                      <>
+                        <tr
+                          key={cls.id}
+                          className="border-b border-border-subtle cursor-pointer hover:bg-surface-2"
+                          onClick={() =>
+                            setExpandedClass(expandedClass === cls.id ? null : cls.id)
+                          }
+                        >
+                          <td className="py-2 pr-4 text-text font-mono text-caption">
+                            {cls.id.slice(0, 8)}
+                          </td>
+                          <td className="py-2 pr-4 text-text">{cls.title ?? cls.name ?? "—"}</td>
+                          <td className="py-2 text-text-muted">{cls.arms?.length ?? 0}</td>
+                        </tr>
+                        {expandedClass === cls.id && cls.arms && cls.arms.length > 0 && (
+                          <tr key={`${cls.id}-arms`}>
+                            <td colSpan={3} className="pb-3 pl-6">
+                              <ul className="space-y-1 text-caption text-text-muted">
+                                {cls.arms.map((arm) => (
+                                  <li key={arm.id}>
+                                    {arm.armName} — {arm.enrollmentCount ?? (arm.enrollments?.length ?? 0)} enrolled
+                                  </li>
+                                ))}
+                              </ul>
+                            </td>
+                          </tr>
+                        )}
+                      </>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            )}
+          </CardBody>
+        </Card>
+      )}
+
+      {/* Audit Log Tab */}
+      {activeTab === "audit" && (
+        <Card>
+          <CardHeader>
+            <h2 className="text-heading-sm font-semibold text-text">Audit Log</h2>
+          </CardHeader>
+          <CardBody>
+            {auditLogs.isLoading && <div className="flex justify-center py-4"><Spinner /></div>}
+            {auditLogs.isError && <p className="text-danger text-body-sm">Failed to load audit log.</p>}
+            {auditLogs.data && (
+              <div className="overflow-x-auto">
+                <table className="w-full text-body-sm">
+                  <thead>
+                    <tr className="border-b border-border-subtle text-text-muted text-left">
+                      <th className="pb-2 pr-4 font-medium">Action</th>
+                      <th className="pb-2 pr-4 font-medium">Entity</th>
+                      <th className="pb-2 pr-4 font-medium">User Email</th>
+                      <th className="pb-2 font-medium">Created At</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {[...auditLogs.data]
+                      .sort((a, b) => new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime())
+                      .slice(0, 50)
+                      .map((entry) => (
+                        <tr key={entry.id} className="border-b border-border-subtle last:border-0">
+                          <td className="py-2 pr-4 text-text">{entry.action}</td>
+                          <td className="py-2 pr-4 text-text-muted">{entry.entity}</td>
+                          <td className="py-2 pr-4 text-text-muted">{entry.userEmail ?? "—"}</td>
+                          <td className="py-2 text-text-muted">
+                            {new Date(entry.createdAt).toLocaleString()}
+                          </td>
+                        </tr>
+                      ))}
+                  </tbody>
+                </table>
+              </div>
+            )}
+          </CardBody>
+        </Card>
+      )}
+
+      {/* Work Logs Tab */}
+      {activeTab === "worklogs" && (
+        <Card>
+          <CardHeader>
+            <h2 className="text-heading-sm font-semibold text-text">Work Logs</h2>
+          </CardHeader>
+          <CardBody>
+            {workLogs.isLoading && <div className="flex justify-center py-4"><Spinner /></div>}
+            {workLogs.isError && <p className="text-danger text-body-sm">Failed to load work logs.</p>}
+            {workLogs.data && (
+              <div className="overflow-x-auto">
+                <table className="w-full text-body-sm">
+                  <thead>
+                    <tr className="border-b border-border-subtle text-text-muted text-left">
+                      <th className="pb-2 pr-4 font-medium">Tutor ID</th>
+                      <th className="pb-2 pr-4 font-medium">Hours</th>
+                      <th className="pb-2 pr-4 font-medium">Rate</th>
+                      <th className="pb-2 pr-4 font-medium">Verified</th>
+                      <th className="pb-2 font-medium">Actions</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {workLogs.data.map((log) => (
+                      <tr key={log.id} className="border-b border-border-subtle last:border-0">
+                        <td className="py-2 pr-4 text-text font-mono text-caption">
+                          {log.tutorId.slice(0, 8)}
+                        </td>
+                        <td className="py-2 pr-4 text-text">{log.hoursWorked}</td>
+                        <td className="py-2 pr-4 text-text">${log.ratePerHour}/hr</td>
+                        <td className="py-2 pr-4">
+                          <span className={log.verified ? "text-success" : "text-text-muted"}>
+                            {log.verified ? "Yes" : "No"}
+                          </span>
+                        </td>
+                        <td className="py-2">
+                          {!log.verified && (
+                            <Button
+                              size="sm"
+                              variant="outline"
+                              disabled={verifyingId === log.id}
+                              onClick={() => handleVerifyLog(log.id)}
+                            >
+                              {verifyingId === log.id ? "Verifying..." : "Verify"}
+                            </Button>
+                          )}
+                        </td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            )}
+          </CardBody>
+        </Card>
+      )}
+    </DashboardLayout>
+  );
+}

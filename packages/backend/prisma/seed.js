@@ -14,7 +14,7 @@ function hash(raw) {
 }
 
 async function main() {
-  const { SEED_PASSWORD } = require("../config/env").env;
+  const SEED_PASSWORD = process.env.SEED_PASSWORD || "adaptivelearning-dev-pass";
 
   const admin = await prisma.users.create({
     data: { email: "admin@adaptivelearning.com", password_hash: hash(SEED_PASSWORD), role: "ADMIN" },

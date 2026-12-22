@@ -1,0 +1,1 @@
+export { CoursePlayerPage } from "./CoursePlayerPage";

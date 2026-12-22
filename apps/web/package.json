@@ -2,5 +2,33 @@
   "name": "@al/web",
   "version": "0.1.0",
   "private": true,
-  "description": "Adaptive Learning Platform web app — Phase 2: built from ui-prototype/ (EdX + Coursera aesthetic)."
+  "description": "Adaptive Learning Platform web app — Phase 2: built from ui-prototype/ (EdX + Coursera aesthetic).",
+  "type": "module",
+  "scripts": {
+    "dev": "vite",
+    "build": "tsc --noEmit && vite build",
+    "typecheck": "tsc --noEmit",
+    "preview": "vite preview",
+    "lint": "eslint src --ext .ts,.tsx"
+  },
+  "dependencies": {
+    "@al/shared": "workspace:*",
+    "@tanstack/react-query": "^5.59.0",
+    "clsx": "^2.1.1",
+    "react": "^19.3.1",
+    "react-dom": "^19.3.1",
+    "react-router-dom": "^6.26.2",
+    "tailwind-merge": "^2.5.3"
+  },
+  "devDependencies": {
+    "@playwright/test": "^1.65.1",
+    "@types/react": "^19.3.1",
+    "@types/react-dom": "^19.3.0",
+    "@vitejs/plugin-react": "^4.7.0",
+    "autoprefixer": "^10.4.20",
+    "postcss": "^8.4.47",
+    "tailwindcss": "^3.4.13",
+    "typescript": "^5.5.4",
+    "vite": "^5.4.0"
+  }
 }

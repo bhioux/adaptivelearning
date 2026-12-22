@@ -1,10 +1,11 @@
 import { Router, type Response, type NextFunction } from "express";
 import { z } from "zod";
 import { prisma } from "../../db/prisma";
-import { requireRoles, type AuthedRequest } from "../../middleware/auth";
+import { sessionAuth, requireRoles, type AuthedRequest } from "../../middleware/auth";
 import { badRequest } from "../../errors/AppError";
 
 export const socialRouter: Router = Router();
+socialRouter.use(sessionAuth);
 
 // In-memory fallback catalog until the RSS aggregator (Phase 4) ships.
 const FALLBACK_ITEMS: Array<{

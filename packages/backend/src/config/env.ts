@@ -17,6 +17,21 @@ export interface ParsedEnv {
   AI_SIDECAR_URL: string;
   LOG_LEVEL: string;
   SEED_PASSWORD: string;
+  VIDEO_PROVIDER: string;
+  BUNNY_LIBRARY_ID: string | undefined;
+  BUNNY_API_KEY: string | undefined;
+  CLOUDFLARE_CUSTOMER_CODE: string | undefined;
+  CLOUDFLARE_STREAM_TOKEN: string | undefined;
+  MUX_TOKEN_ID: string | undefined;
+  MUX_TOKEN_SECRET: string | undefined;
+  LIVE_PROVIDER: string;
+  DAILY_API_KEY: string | undefined;
+  LIVEKIT_URL: string | undefined;
+  LIVEKIT_API_KEY: string | undefined;
+  LIVEKIT_API_SECRET: string | undefined;
+  JITSI_DOMAIN: string | undefined;
+  JITSI_APP_ID: string | undefined;
+  JITSI_SECRET: string | undefined;
 }
 
 const required = (input: Record<string, string | undefined>, name: string): string => {
@@ -50,6 +65,21 @@ export function parseEnv(input: Record<string, string | undefined>): ParsedEnv {
     AI_SIDECAR_URL: input.AI_SIDECAR_URL ?? "http://localhost:8010",
     LOG_LEVEL: input.LOG_LEVEL ?? "info",
     SEED_PASSWORD: input.SEED_PASSWORD ?? "adaptivelearning-dev-pass",
+    VIDEO_PROVIDER: (input.VIDEO_PROVIDER ?? "none").toLowerCase(),
+    BUNNY_LIBRARY_ID: input.BUNNY_LIBRARY_ID,
+    BUNNY_API_KEY: input.BUNNY_API_KEY,
+    CLOUDFLARE_CUSTOMER_CODE: input.CLOUDFLARE_CUSTOMER_CODE,
+    CLOUDFLARE_STREAM_TOKEN: input.CLOUDFLARE_STREAM_TOKEN,
+    MUX_TOKEN_ID: input.MUX_TOKEN_ID,
+    MUX_TOKEN_SECRET: input.MUX_TOKEN_SECRET,
+    LIVE_PROVIDER: (input.LIVE_PROVIDER ?? "none").toLowerCase(),
+    DAILY_API_KEY: input.DAILY_API_KEY,
+    LIVEKIT_URL: input.LIVEKIT_URL,
+    LIVEKIT_API_KEY: input.LIVEKIT_API_KEY,
+    LIVEKIT_API_SECRET: input.LIVEKIT_API_SECRET,
+    JITSI_DOMAIN: input.JITSI_DOMAIN,
+    JITSI_APP_ID: input.JITSI_APP_ID,
+    JITSI_SECRET: input.JITSI_SECRET,
   };
 }
 

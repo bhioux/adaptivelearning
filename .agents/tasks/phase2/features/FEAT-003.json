@@ -1,0 +1,46 @@
+{
+  "id": "FEAT-003",
+  "type": "feat",
+  "description": "Build dashboard pages (Student, Tutor, Parent, Admin) with role-based routing, course player page with video placeholder and quiz component, and live class page with WebRTC placeholder and chat component.",
+  "status": "pending",
+  "steps": [
+    "1. In src/pages/dashboard/StudentDashboard.tsx: Display enrolled classes (fetch GET /api/v1/classes), progress overview (fetch GET /api/v1/progress), social feed widget (fetch GET /api/v1/feed with preference-based filtering). Layout follows ui-prototype/student-dashboard.html: hero section with continue learning card, stats tiles, course cards grid.",
+    "2. In src/pages/dashboard/TutorDashboard.tsx: Display assigned classes (filter classes where user is assigned_tutor_id via class_arms), grading queue (fetch submissions for lessons in assigned classes - may need new endpoint or client-side filtering), work logs summary (fetch GET /api/v1/billing/tutor-stats/:tutorId).",
+    "3. In src/pages/dashboard/ParentDashboard.tsx: Display linked students (fetch from new endpoint GET /api/v1/users/:id/students), sneak-peek access button (link to live session viewer), progress reports for linked students. Layout follows ui-prototype/parent-sneak-peek.html patterns.",
+    "4. In src/pages/dashboard/AdminDashboard.tsx: User management table (fetch GET /api/v1/users, display in table with actions: edit, delete), class management (fetch GET /api/v1/classes, display with arms), audit logs viewer (fetch GET /api/v1/audit/logs - may need new endpoint, or use existing audit_logs table). Layout follows ui-prototype/admin-console.html patterns.",
+    "5. In src/pages/dashboard/index.tsx: Role-based router that renders the appropriate dashboard based on user.role from auth context. Redirect to login if not authenticated.",
+    "6. In src/pages/courses/CoursePlayerPage.tsx: Fetch course data (GET /api/v1/courses/:id), modules (GET /api/v1/courses/:id/modules), current lesson (GET /api/v1/lessons/:id). Layout from ui-prototype/course-player.html: sidebar with lesson navigation (modules with collapsible lessons), main area with video player placeholder (HTML5 video element for now), lesson content, transcript snippet. Progress tracking: mark lesson complete locally.",
+    "7. In src/pages/courses/QuizComponent.tsx: Display quiz questions from lesson.items array. Handle answer selection, capture answers in local state. Submit button posts to POST /api/v1/progress with answers. Display score and feedback after submission. Follow ui-prototype/adaptive-quiz.html patterns for quiz UI.",
+    "8. In src/pages/live/LiveClassPage.tsx: Fetch session data (GET /api/v1/live/sessions/:id). Layout from ui-prototype/live-class.html: WebRTC video placeholder (div with text 'Live video would appear here'), chat placeholder component (message list + input, no backend yet), attendance display (list of joined users from GET /api/v1/live/sessions/:id/attendance). Join session button (POST /api/v1/live/sessions/:id/attendance).",
+    "9. In src/hooks/useCourseData.ts: Custom hook for fetching course, modules, lessons with TanStack Query. Handles caching and stale-while-revalidate patterns.",
+    "10. In src/hooks/useLiveData.ts: Custom hook for fetching live session data, attendance. May include polling for attendance updates.",
+    "11. In src/components/courses/LessonSidebar.tsx: Collapsible lesson navigation component matching ui-prototype/course-player.html sidebar. Shows modules with chevron icons, lessons with completion checkmarks, active state styling.",
+    "12. In src/components/courses/VideoPlayer.tsx: HTML5 video player placeholder component. Accepts videoUrl prop, renders native video element with basic controls. For Phase 2, can show placeholder image or message if no video URL.",
+    "13. In src/components/live/ChatPlaceholder.tsx: Chat UI placeholder (message list, input field, send button). Messages stored in local state only (no backend chat in Phase 2). Follows ui-prototype/live-class.html chat panel patterns.",
+    "14. Update src/App.tsx: Add routes for /dashboard (redirects to role-appropriate dashboard), /courses/:id, /courses/:courseId/lessons/:lessonId, /live/:sessionId."
+  ],
+  "acceptance_criteria": [
+    "Student dashboard shows enrolled classes, progress stats, and social feed widget",
+    "Tutor dashboard shows assigned classes, grading queue, work logs",
+    "Parent dashboard shows linked students, sneak-peek access",
+    "Admin dashboard shows user management table, class management, audit logs",
+    "Role-based routing directs users to correct dashboard",
+    "Course player page displays course structure with lesson navigation",
+    "Video player placeholder renders correctly",
+    "Quiz component displays questions, captures answers, submits to API",
+    "Live class page displays session info, video placeholder, chat placeholder, attendance list",
+    "All pages match ui-prototype visual design and layout patterns",
+    "pnpm build succeeds for entire monorepo",
+    "pnpm lint passes"
+  ],
+  "verification": [
+    "Run 'pnpm build' and confirm all packages build successfully",
+    "Run 'pnpm lint' and confirm no linting errors",
+    "Run 'pnpm --filter @al/web dev' and navigate to each dashboard page",
+    "Verify student dashboard loads at /dashboard with student role user",
+    "Verify course player loads at /courses/:id with proper lesson navigation",
+    "Verify live class page loads at /live/:sessionId with attendance list"
+  ],
+  "blocked_reason": null,
+  "findings": ""
+}

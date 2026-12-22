@@ -1,0 +1,7 @@
+{
+  "task_id": "task-phase2-implementation",
+  "task_description": "Complete Phase 2 of Adaptive Learning Platform: finish backend route implementations (user management, classes enrollment, courses CRUD, live sessions, news stubs) and build the React web frontend from scratch with auth, dashboards, course player, and live class pages.",
+  "status": "pending",
+  "feature_order": ["FEAT-001", "FEAT-002", "FEAT-003"],
+  "blocked_reason": null
+}

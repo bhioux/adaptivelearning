@@ -1,9 +1,12 @@
 import { Router, type Response, type NextFunction } from "express";
+import { z } from "zod";
 import { prisma } from "../../db/prisma";
-import { requireRoles, type AuthedRequest } from "../../middleware/auth";
+import { sessionAuth, requireRoles, type AuthedRequest } from "../../middleware/auth";
+import { badRequest } from "../../errors/AppError";
 import { calculateDuePayouts } from "./payouts";
 
 export const billingRouter: Router = Router();
+billingRouter.use(sessionAuth);
 
 const serializePayout = (p: { id: string; tutor_id: string; amount: number; method: string; status: string; created_at: Date; issued_at: Date | null; completed_at: Date | null }) => ({
   id: p.id,
@@ -61,6 +64,28 @@ billingRouter.post("/billing/payouts", requireRoles("ADMIN"), async (_req: Authe
   try {
     const payouts = await calculateDuePayouts();
     res.json({ payouts: payouts.map((p) => ({ tutorId: p.tutorId, amount: p.amount })) });
+  } catch (err) {
+    next(err);
+  }
+});
+
+billingRouter.post("/billing/checkout", requireRoles("ADMIN", "STUDENT", "TUTOR", "PARENT"), async (req: AuthedRequest, res: Response, next: NextFunction) => {
+  try {
+    const parsed = z.object({
+      amount: z.number().min(0.01),
+      currency: z.string().min(3).max(3).default("USD"),
+    }).safeParse(req.body);
+    if (!parsed.success) return next(badRequest("Invalid request body", parsed.error.issues));
+    const invoice = await prisma.invoices.create({
+      data: { customer_id: req.user!.id, amount: parsed.data.amount, currency: parsed.data.currency.toUpperCase(), status: "PENDING" },
+    });
+    res.status(201).json({
+      invoiceId: invoice.id,
+      amount: invoice.amount,
+      currency: invoice.currency,
+      checkoutUrl: null,
+      note: "Stripe/Paystack checkout not configured (Phase 5).",
+    });
   } catch (err) {
     next(err);
   }

@@ -4,7 +4,7 @@
  * (`apps/web`) and the mobile app (`apps/mobile`).
  */
 
-export type Role = "student" | "tutor" | "parent" | "admin";
+export type Role = "STUDENT" | "TUTOR" | "PARENT" | "ADMIN";
 
 export type JsonValue = string | number | boolean | null | JsonObject | JsonValue[];
 export interface JsonObject { [key: string]: JsonValue }
