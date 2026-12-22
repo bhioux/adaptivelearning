@@ -12,10 +12,44 @@
 # Error details
 
 ```
-Error: page.goto: net::ERR_CONNECTION_REFUSED at http://localhost:5173/
+TimeoutError: locator.waitFor: Timeout 20000ms exceeded.
 Call log:
-  - navigating to "http://localhost:5173/", waiting until "load"
+  - waiting for getByRole('heading', { name: 'Hello Samira' }) to be visible
 
+```
+
+# Page snapshot
+
+```yaml
+- generic [ref=e4]:
+  - generic [ref=e5]:
+    - generic [ref=e6]:
+      - heading "Welcome back" [level=1] [ref=e7]
+      - paragraph [ref=e8]: Sign in to your account to continue
+    - generic [ref=e9]:
+      - generic [ref=e10]:
+        - generic [ref=e11]: Internal Server Error
+        - generic [ref=e12]:
+          - generic [ref=e13]: Email
+          - textbox "Email" [ref=e14]:
+            - /placeholder: you@example.com
+            - text: tutor@adaptivelearning.com
+        - generic [ref=e15]:
+          - generic [ref=e16]: Password
+          - textbox "Password" [ref=e17]:
+            - /placeholder: Enter your password
+            - text: adaptivelearning-dev-pass
+        - generic [ref=e18]:
+          - generic [ref=e19]:
+            - checkbox "Remember me" [ref=e20]
+            - text: Remember me
+          - link "Forgot password?" [ref=e21] [cursor=pointer]:
+            - /url: /forgot-password
+      - button "Sign in" [ref=e23] [cursor=pointer]
+  - paragraph [ref=e24]:
+    - text: Don't have an account?
+    - link "Contact an administrator" [ref=e25] [cursor=pointer]:
+      - /url: /register
 ```
 
 # Test source
@@ -26,12 +60,12 @@ Call log:
   3  | const PASSWORD = "adaptivelearning-dev-pass";
   4  | 
   5  | async function login(page: import("@playwright/test").Page, email: string) {
-> 6  |   await page.goto("/");
-     |              ^ Error: page.goto: net::ERR_CONNECTION_REFUSED at http://localhost:5173/
+  6  |   await page.goto("/");
   7  |   await page.getByLabel("Email").fill(email);
   8  |   await page.getByLabel("Password").fill(PASSWORD);
   9  |   await page.getByRole("button", { name: /sign in/i }).click();
-  10 |   await page.getByRole("heading", { name: "Hello Samira" }).waitFor({ timeout: 20000 });
+> 10 |   await page.getByRole("heading", { name: "Hello Samira" }).waitFor({ timeout: 20000 });
+     |                                                             ^ TimeoutError: locator.waitFor: Timeout 20000ms exceeded.
   11 | }
   12 | 
   13 | test.describe("adaptive learning web app", () => {

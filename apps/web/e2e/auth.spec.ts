@@ -52,7 +52,8 @@ test.describe("Auth pages", () => {
   });
 
   test("unauthenticated access to /dashboard redirects to /login", async ({ page }) => {
-    // Clear sessionStorage to ensure no stored user
+    // Navigate first so sessionStorage is accessible, then clear it and navigate to the protected route
+    await page.goto("/login");
     await page.evaluate(() => sessionStorage.clear());
     await page.goto("/dashboard");
     await expect(page).toHaveURL(/\/login/);

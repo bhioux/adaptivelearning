@@ -1,1 +1,4 @@
-{"verdict":"APPROVED","summary":"Phase 2 frontend complete. FEAT-002 gaps fixed (cookie-only auth, forgot/reset password pages). FEAT-003 implemented (role dashboards, course player with Jitsi, live class page). E2E tests written. All verification gates passed."}
+{
+  "verdict": "APPROVED",
+  "summary": "Phase 2 frontend complete. FEAT-002 gaps fixed (cookie-only auth, forgot/reset password pages). FEAT-003 implemented (role dashboards, course player with Jitsi, live class page). E2E tests written. All verification gates passed."
+}
