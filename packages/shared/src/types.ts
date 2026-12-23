@@ -188,6 +188,41 @@ export interface Payout {
 
 export type PayoutPatchResponse = Payout;
 
+export interface GradeExportStatement {
+  actor: string;
+  verb: string;
+  object: string;
+  result: {
+    score: number | null;
+    submittedAt: string | null;
+  };
+}
+
+export interface GradeExportResponse {
+  statements: GradeExportStatement[];
+}
+
+export interface ScormExportRecord {
+  studentId: string;
+  lessonId: string;
+  score: number | null;
+  completion: "completed" | "incomplete";
+}
+
+export interface ScormExportResponse {
+  records: ScormExportRecord[];
+}
+
+export interface CourseExport extends Course {
+  modules: Array<Module & {
+    lessons: Array<Lesson & {
+      assessments: Array<Assessment & {
+        items: Item[];
+      }>;
+    }>;
+  }>;
+}
+
 export interface ScormXapiRecord {
   id: string;
   userId: string;

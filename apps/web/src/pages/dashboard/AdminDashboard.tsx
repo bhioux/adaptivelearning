@@ -8,7 +8,7 @@ import { DashboardLayout } from "../../layouts/DashboardLayout";
 import { Card, CardHeader, CardBody, Spinner, Button } from "../../components/ui";
 import { useApiQuery } from "../../hooks/useApi";
 import { api, AppError } from "../../lib/api";
-import type { UserAdmin, AuditLogEntry, TutorWorkLog, TutorApplicationResponse } from "@al/shared";
+import type { UserAdmin, AuditLogEntry, TutorWorkLog, TutorApplicationResponse, Invoice, Payout } from "@al/shared";
 
 interface ClassArm {
   id: string;
@@ -24,7 +24,7 @@ interface ClassItem {
   arms?: ClassArm[];
 }
 
-type Tab = "users" | "classes" | "audit" | "worklogs" | "content" | "news" | "tutors";
+type Tab = "users" | "classes" | "audit" | "worklogs" | "content" | "news" | "tutors" | "billing";
 
 export function AdminDashboard() {
   const [activeTab, setActiveTab] = useState<Tab>("users");
@@ -41,6 +41,12 @@ export function AdminDashboard() {
   });
   const workLogs = useApiQuery<TutorWorkLog[]>(["billing", "work-logs"], "/api/v1/billing/work-logs", {
     enabled: activeTab === "worklogs",
+  });
+  const invoices = useApiQuery<{ invoices: Invoice[] }>(["billing", "invoices"], "/api/v1/billing/invoices", {
+    enabled: activeTab === "billing",
+  });
+  const payouts = useApiQuery<{ payouts: Payout[] }>(["billing", "payouts"], "/api/v1/billing/payouts", {
+    enabled: activeTab === "billing",
   });
 
   const [videoModuleId, setVideoModuleId] = useState('');
@@ -71,6 +77,10 @@ export function AdminDashboard() {
 
   const [approvingId, setApprovingId] = useState<string | null>(null);
 
+  const [refundingId, setRefundingId] = useState<string | null>(null);
+  const [payoutActionId, setPayoutActionId] = useState<string | null>(null);
+  const [sweepLoading, setSweepLoading] = useState(false);
+
   const handleDeleteUser = async (id: string, email: string) => {
     if (!window.confirm(`Delete user ${email}? This cannot be undone.`)) return;
     setDeletingId(id);
@@ -90,7 +100,7 @@ export function AdminDashboard() {
     setVerifyingId(id);
     setActionError("");
     try {
-      await api.put(`/api/v1/billing/work-logs/${id}/verify`);
+      await api.patch(`/api/v1/billing/work-logs/${id}/verify`);
       workLogs.refetch();
     } catch (err) {
       const message = err instanceof AppError ? err.message : "Failed to verify work log.";
@@ -158,7 +168,63 @@ export function AdminDashboard() {
     }
   };
 
+  const handleRefundInvoice = async (id: string) => {
+    setRefundingId(id);
+    setActionError("");
+    try {
+      await api.post('/api/v1/billing/refunds', { invoiceId: id });
+      invoices.refetch();
+    } catch (err) {
+      const message = err instanceof AppError ? err.message : "Failed to mark refund.";
+      setActionError(message);
+    } finally {
+      setRefundingId(null);
+    }
+  };
+
+  const handleAdvancePayout = async (id: string, status: "ISSUED" | "COMPLETED") => {
+    setPayoutActionId(id);
+    setActionError("");
+    try {
+      await api.patch(`/api/v1/billing/payouts/${id}`, { status });
+      payouts.refetch();
+    } catch (err) {
+      const message = err instanceof AppError ? err.message : "Failed to update payout.";
+      setActionError(message);
+    } finally {
+      setPayoutActionId(null);
+    }
+  };
+
+  const handlePayoutSweep = async () => {
+    setSweepLoading(true);
+    setActionError("");
+    try {
+      await api.post('/api/v1/billing/payouts');
+      payouts.refetch();
+    } catch (err) {
+      const message = err instanceof AppError ? err.message : "Failed to run payout sweep.";
+      setActionError(message);
+    } finally {
+      setSweepLoading(false);
+    }
+  };
+
+  const invoiceStatusClass = (status: string) =>
+    status === "PAID"
+      ? "text-success"
+      : status === "REFUNDED" || status === "FAILED"
+        ? "text-danger"
+        : "text-text-muted";
+
+  const payoutNextStatus = (status: string): "ISSUED" | "COMPLETED" | null => {
+    if (status === "PENDING") return "ISSUED";
+    if (status === "ISSUED") return "COMPLETED";
+    return null;
+  };
+
   const tabs: { key: Tab; label: string }[] = [
+
     { key: "users", label: "Users" },
     { key: "classes", label: "Classes" },
     { key: "audit", label: "Audit Log" },
@@ -166,6 +232,7 @@ export function AdminDashboard() {
     { key: "content", label: "Content" },
     { key: "news", label: "News" },
     { key: "tutors", label: "Tutors" },
+    { key: "billing", label: "Billing" },
   ];
 
   return (
@@ -581,6 +648,131 @@ export function AdminDashboard() {
             )}
           </CardBody>
         </Card>
+      )}
+
+      {/* Billing Tab */}
+      {activeTab === "billing" && (
+        <div className="flex flex-col gap-6">
+          <Card>
+            <CardHeader>
+              <h2 className="text-heading-sm font-semibold text-text">Invoices</h2>
+            </CardHeader>
+            <CardBody>
+              {invoices.isLoading && <div className="flex justify-center py-4"><Spinner /></div>}
+              {invoices.isError && <p className="text-danger text-body-sm">Failed to load invoices.</p>}
+              {invoices.data && invoices.data.invoices.length === 0 && (
+                <p className="text-text-muted text-body-sm">No invoices found.</p>
+              )}
+              {invoices.data && invoices.data.invoices.length > 0 && (
+                <div className="overflow-x-auto">
+                  <table className="w-full text-body-sm">
+                    <thead>
+                      <tr className="border-b border-border-subtle text-text-muted text-left">
+                        <th className="pb-2 pr-4 font-medium">Invoice</th>
+                        <th className="pb-2 pr-4 font-medium">Amount</th>
+                        <th className="pb-2 pr-4 font-medium">Status</th>
+                        <th className="pb-2 pr-4 font-medium">Paid At</th>
+                        <th className="pb-2 font-medium">Actions</th>
+                      </tr>
+                    </thead>
+                    <tbody>
+                      {invoices.data.invoices.map((inv) => (
+                        <tr key={inv.id} className="border-b border-border-subtle last:border-0">
+                          <td className="py-2 pr-4 text-text font-mono text-caption">{inv.id.slice(0, 8)}</td>
+                          <td className="py-2 pr-4 text-text">{inv.amount} {inv.currency}</td>
+                          <td className="py-2 pr-4">
+                            <span className={`inline-block px-2 py-0.5 rounded-full bg-surface-2 text-caption font-medium ${invoiceStatusClass(inv.status)}`}>
+                              {inv.status}
+                            </span>
+                          </td>
+                          <td className="py-2 pr-4 text-text-muted">
+                            {inv.paidAt ? new Date(inv.paidAt).toLocaleString() : "—"}
+                          </td>
+                          <td className="py-2">
+                            {inv.status !== "REFUNDED" && (
+                              <Button
+                                size="sm"
+                                variant="outline"
+                                disabled={refundingId === inv.id}
+                                onClick={() => handleRefundInvoice(inv.id)}
+                              >
+                                {refundingId === inv.id ? "Refunding..." : "Mark refund"}
+                              </Button>
+                            )}
+                          </td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
+              )}
+            </CardBody>
+          </Card>
+
+          <Card>
+            <CardHeader className="flex items-center justify-between">
+              <h2 className="text-heading-sm font-semibold text-text">Payouts</h2>
+              <Button onClick={handlePayoutSweep} disabled={sweepLoading} size="sm">
+                {sweepLoading ? "Sweeping..." : "Run payout sweep"}
+              </Button>
+            </CardHeader>
+            <CardBody>
+              {payouts.isLoading && <div className="flex justify-center py-4"><Spinner /></div>}
+              {payouts.isError && <p className="text-danger text-body-sm">Failed to load payouts.</p>}
+              {payouts.data && payouts.data.payouts.length === 0 && (
+                <p className="text-text-muted text-body-sm">No payouts found.</p>
+              )}
+              {payouts.data && payouts.data.payouts.length > 0 && (
+                <div className="overflow-x-auto">
+                  <table className="w-full text-body-sm">
+                    <thead>
+                      <tr className="border-b border-border-subtle text-text-muted text-left">
+                        <th className="pb-2 pr-4 font-medium">Tutor</th>
+                        <th className="pb-2 pr-4 font-medium">Amount</th>
+                        <th className="pb-2 pr-4 font-medium">Status</th>
+                        <th className="pb-2 pr-4 font-medium">Created</th>
+                        <th className="pb-2 font-medium">Actions</th>
+                      </tr>
+                    </thead>
+                    <tbody>
+                      {payouts.data.payouts.map((p) => {
+                        const next = payoutNextStatus(p.status);
+                        return (
+                          <tr key={p.id} className="border-b border-border-subtle last:border-0">
+                            <td className="py-2 pr-4 text-text font-mono text-caption">
+                              {p.tutorId.slice(0, 8)}
+                            </td>
+                            <td className="py-2 pr-4 text-text">${p.amount}</td>
+                            <td className="py-2 pr-4">
+                              <span className={`inline-block px-2 py-0.5 rounded-full bg-surface-2 text-caption font-medium ${invoiceStatusClass(p.status)}`}>
+                                {p.status}
+                              </span>
+                            </td>
+                            <td className="py-2 pr-4 text-text-muted">
+                              {new Date(p.createdAt).toLocaleDateString()}
+                            </td>
+                            <td className="py-2">
+                              {next && (
+                                <Button
+                                  size="sm"
+                                  variant="outline"
+                                  disabled={payoutActionId === p.id}
+                                  onClick={() => handleAdvancePayout(p.id, next)}
+                                >
+                                  {payoutActionId === p.id ? "Updating..." : `Mark ${next.toLowerCase()}`}
+                                </Button>
+                              )}
+                            </td>
+                          </tr>
+                        );
+                      })}
+                    </tbody>
+                  </table>
+                </div>
+              )}
+            </CardBody>
+          </Card>
+        </div>
       )}
     </DashboardLayout>
   );

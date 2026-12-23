@@ -6,7 +6,7 @@ import { DashboardLayout } from "../../layouts/DashboardLayout";
 import { Card, CardHeader, CardBody, Spinner } from "../../components/ui";
 import { useApiQuery } from "../../hooks/useApi";
 import { useAuth } from "../../hooks/useAuth";
-import type { ProctoringSessionResponse } from "@al/shared";
+import type { ProctoringSessionResponse, Payout } from "@al/shared";
 
 interface ClassItem {
   id: string;
@@ -22,9 +22,11 @@ interface PendingSubmission {
 }
 
 interface TutorStats {
+  tutorId?: string;
   totalHours?: number;
-  totalEarnings?: number;
-  pendingPayout?: number;
+  totalAmount?: number;
+  verifiedLogs?: number;
+  pendingPayouts?: number;
 }
 
 export function TutorDashboard() {
@@ -50,6 +52,11 @@ export function TutorDashboard() {
     ["proctoring", "sessions", "tutor"],
     "/api/v1/proctoring/sessions",
     { enabled: !!user?.id }
+  );
+
+  const payouts = useApiQuery<{ payouts: Payout[] }>(
+    ["billing", "payouts", "tutor"],
+    "/api/v1/billing/payouts"
   );
 
   const myClasses = allClasses.data ?? [];
@@ -144,19 +151,52 @@ export function TutorDashboard() {
                     <dd className="font-semibold text-text">{billingStats.data.totalHours}</dd>
                   </div>
                 )}
-                {billingStats.data.totalEarnings !== undefined && (
+                {billingStats.data.totalAmount !== undefined && (
                   <div className="flex justify-between">
                     <dt className="text-text-muted">Total earnings</dt>
-                    <dd className="font-semibold text-text">${billingStats.data.totalEarnings}</dd>
+                    <dd className="font-semibold text-text">${billingStats.data.totalAmount}</dd>
                   </div>
                 )}
-                {billingStats.data.pendingPayout !== undefined && (
+                {billingStats.data.pendingPayouts !== undefined && (
                   <div className="flex justify-between">
-                    <dt className="text-text-muted">Pending payout</dt>
-                    <dd className="font-semibold text-text">${billingStats.data.pendingPayout}</dd>
+                    <dt className="text-text-muted">Pending payouts</dt>
+                    <dd className="font-semibold text-text">{billingStats.data.pendingPayouts}</dd>
                   </div>
                 )}
               </dl>
+            )}
+          </CardBody>
+        </Card>
+
+        {/* Payout Status */}
+        <Card className="md:col-span-2">
+          <CardHeader>
+            <h2 className="text-heading-sm font-semibold text-text">Payouts</h2>
+          </CardHeader>
+          <CardBody>
+            {payouts.isLoading && (
+              <div className="flex justify-center py-4">
+                <Spinner />
+              </div>
+            )}
+            {payouts.isError && (
+              <p className="text-danger text-body-sm">Failed to load payouts.</p>
+            )}
+            {payouts.data && payouts.data.payouts.length === 0 && (
+              <p className="text-text-muted text-body-sm">No payouts yet.</p>
+            )}
+            {payouts.data && payouts.data.payouts.length > 0 && (
+              <ul className="space-y-2">
+                {payouts.data.payouts.map((p) => (
+                  <li key={p.id} className="flex items-center justify-between text-body-sm border-b border-border-subtle pb-2 last:border-0">
+                    <span className="font-semibold text-text">${p.amount}</span>
+                    <span className="text-text-muted">{p.status}</span>
+                    <span className="text-text-muted">
+                      {new Date(p.createdAt).toLocaleDateString()}
+                    </span>
+                  </li>
+                ))}
+              </ul>
             )}
           </CardBody>
         </Card>
