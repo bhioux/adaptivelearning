@@ -3,7 +3,7 @@ import { z } from 'zod';
 import { prisma } from '../../db/prisma';
 import { sessionAuth, requireRoles, type AuthedRequest } from '../../middleware/auth';
 import { queues } from '../../lib/queue';
-import { badRequest } from '../../errors/AppError';
+import { badRequest, notFound } from '../../errors/AppError';
 
 export const newsRouter: Router = Router();
 newsRouter.use(sessionAuth);
@@ -97,6 +97,8 @@ newsRouter.patch(
       });
       const parsed = bodySchema.safeParse(req.body);
       if (!parsed.success) return next(badRequest('Invalid request body', parsed.error.issues));
+      const existing = await prisma.news_items.findUnique({ where: { id: req.params.id } });
+      if (!existing) return next(notFound('News item not found'));
       const item = await prisma.news_items.update({
         where: { id: req.params.id },
         data: { status: parsed.data.status },
