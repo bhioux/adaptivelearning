@@ -731,6 +731,31 @@ describe("POST /billing/webhooks/bachs — replay and refund-overwrite guards", 
     expect(payload.invoice?.status).toBe("REFUNDED");
     expect(next).not.toHaveBeenCalled();
   });
+
+  it("accepts a signature sent under a header name configured via BACHS_WEBHOOK_SIGNATURE_HEADERS", async () => {
+    vi.stubEnv("BACHS_WEBHOOK_SIGNATURE_HEADERS", "x-provider-sig");
+    vi.resetModules();
+
+    const { routes, prisma } = await loadBillingModules();
+
+    vi.mocked(prisma.invoices.findUnique).mockResolvedValue(makeInvoice({ status: "PENDING", paid_at: null }) as never);
+    vi.mocked(prisma.invoices.update).mockResolvedValue(makeInvoice({ status: "PAID", paid_at: new Date() }) as never);
+
+    const handler = findRouteHandler(routes.bachsWebhookRouter, "/billing/webhooks/bachs", "post");
+
+    const rawBody = Buffer.from(JSON.stringify({ type: "payment.confirmed", reference: "inv-1" }));
+    const signature = createHmac("sha256", "bachs-wh-secret").update(rawBody.toString("utf8")).digest("hex");
+
+    const req = { headers: { "x-provider-sig": signature }, body: rawBody };
+    const res = makeRes();
+    const next = vi.fn();
+
+    await handler(req, res, next);
+
+    expect(prisma.invoices.update).toHaveBeenCalled();
+    expect(res.status).not.toHaveBeenCalledWith(400);
+    expect(next).not.toHaveBeenCalled();
+  });
 });
 
 // ---------------------------------------------------------------------------

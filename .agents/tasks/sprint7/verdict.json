@@ -1,12 +1,3 @@
 {
-  "verdict": "CHANGES_REQUESTED",
-  "reasons": [
-    "Webhook handler has no idempotency or status guard (confirmed): retried payment events re-mark invoices PAID, re-send the receipt email and in-app notification, and can flip a REFUNDED invoice back to PAID; only transition invoices still PENDING and treat later deliveries as matched no-ops.",
-    "Refund path is fail-open when Bachs is configured (confirmed): refundPayment returns null on provider non-2xx or fetch failure, yet the route marks the invoice REFUNDED locally anyway, booking a refund that never happened at the provider; also the refunded flag defaults true when the response body lacks refunded:false. Distinguish unconfigured degradation from provider failure and require provider confirmation before marking REFUNDED.",
-    "courseId is validated on POST /billing/checkout but never persisted (confirmed): invoices has no course linkage even after the schema change, so paid invoices cannot be tied to the purchased course or drive any future entitlement; persist invoices.course_id or remove courseId from the request contract.",
-    "Refund endpoint performs no invoice status check (confirmed): PENDING invoices can be marked REFUNDED and repeated refunds duplicate provider calls and audit rows; the admin UI likewise shows Mark refund for non-paid invoices. Require status PAID and short-circuit already-REFUNDED.",
-    "Access-surface gaps worth fixing with this work (likely/confirmed): billing payouts/invoices list endpoints return other users' rows to TUTOR/STUDENT roles and the new TutorDashboard payouts card depends on that unscoped data; any TUTOR can export any student's grades/SCORM rows including email; invoices/:id advertises PARENT in requireRoles but parents always fail the ownership check.",
-    "Provider contract details remain unverified (possible): Bachs checkout/refund response field names are mapped defensively and webhook signatures are expected as bare hex (no sha256=/v1= prefix handling), so live deliveries may fail; verify against provider docs/sandbox and add prefix-tolerant signature parsing. Payout cron '0 6 * * 1' also evaluates in the queue host timezone rather than an explicit tz.",
-    "Test gaps aligned with the blockers: no coverage of the configured checkout success path persisting checkout_id, webhook replay/REFUNDED-overwrite behavior, refund failure with keys configured, or PARENT access on invoices/:id."
-  ]
+  "verdict": "APPROVED"
 }

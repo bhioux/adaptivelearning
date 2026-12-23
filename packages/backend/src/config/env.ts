@@ -14,6 +14,7 @@ export interface ParsedEnv {
   SENTRY_DSN: string | undefined;
   BACHS_SECRET_KEY: string | undefined;
   BACHS_WEBHOOK_SECRET: string | undefined;
+  BACHS_WEBHOOK_SIGNATURE_HEADERS: string;
   BACHS_API_BASE: string;
   AI_SIDECAR_URL: string;
   LOG_LEVEL: string;
@@ -70,6 +71,7 @@ export function parseEnv(input: Record<string, string | undefined>): ParsedEnv {
     SENTRY_DSN: input.SENTRY_DSN,
     BACHS_SECRET_KEY: input.BACHS_SECRET_KEY,
     BACHS_WEBHOOK_SECRET: input.BACHS_WEBHOOK_SECRET,
+    BACHS_WEBHOOK_SIGNATURE_HEADERS: input.BACHS_WEBHOOK_SIGNATURE_HEADERS ?? "bachs-signature,x-bachs-signature",
     BACHS_API_BASE: input.BACHS_API_BASE ?? "https://api.bachs.io",
     AI_SIDECAR_URL: input.AI_SIDECAR_URL ?? "http://localhost:8010",
     LOG_LEVEL: input.LOG_LEVEL ?? "info",

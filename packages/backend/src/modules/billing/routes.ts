@@ -260,8 +260,17 @@ export const bachsWebhookRouter: Router = Router();
 
 bachsWebhookRouter.post("/billing/webhooks/bachs", express.raw({ type: "*/*" }), async (req: Request, res: Response, next: NextFunction) => {
   try {
-    const signatureHeader = req.headers["bachs-signature"] ?? req.headers["x-bachs-signature"];
-    const signature = Array.isArray(signatureHeader) ? signatureHeader[0] : signatureHeader;
+    // The Bachs.io signature header name is not documented in the sandbox we
+    // have, so the accepted header names are configurable (comma-separated).
+    let signature: string | undefined;
+    for (const name of env.BACHS_WEBHOOK_SIGNATURE_HEADERS.split(",").map((n) => n.trim().toLowerCase()).filter(Boolean)) {
+      const value = req.headers[name];
+      const candidate = Array.isArray(value) ? value[0] : value;
+      if (candidate) {
+        signature = candidate;
+        break;
+      }
+    }
     const rawBody = Buffer.isBuffer(req.body)
       ? req.body.toString("utf8")
       : typeof req.body === "string"
