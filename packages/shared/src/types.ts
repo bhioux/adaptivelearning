@@ -153,8 +153,21 @@ export interface Invoice {
   amount: number;
   currency: string;
   status: string;
+  checkoutId?: string | null;
   createdAt: string;
   paidAt: string | null;
+}
+
+export interface CheckoutResponse {
+  invoiceId: string;
+  checkoutUrl: string | null;
+  note?: string;
+}
+
+export interface BachsWebhookResult {
+  received: boolean;
+  matched?: boolean;
+  invoiceId?: string | null;
 }
 
 export interface Payout {

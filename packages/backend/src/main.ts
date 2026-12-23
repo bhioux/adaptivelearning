@@ -10,7 +10,7 @@ import { classesRouter } from "./modules/classes/routes";
 import { liveRouter } from "./modules/live/routes";
 import { coursesRouter } from "./modules/courses/routes";
 import { socialRouter } from "./modules/social/routes";
-import { billingRouter } from "./modules/billing/routes";
+import { billingRouter, bachsWebhookRouter } from "./modules/billing/routes";
 import { newsRouter } from "./modules/news/routes";
 import { proctoringRouter } from "./modules/proctoring/routes";
 import { interopRouter } from "./modules/interop/routes";
@@ -27,6 +27,10 @@ initSentry();
 initOtel();
 
 const app: Express = express();
+
+// Bachs.io webhook must see the raw request body for HMAC verification, so it
+// is mounted before the JSON body parser.
+app.use("/api/v1", bachsWebhookRouter);
 
 app.use(express.json({ limit: "10mb" }));
 app.use(requestLogger);

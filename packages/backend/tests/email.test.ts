@@ -59,4 +59,29 @@ describe("email templates", () => {
     expect(sent[0].html).toContain(url);
     expect(sent[0].to).toBe("user@test.com");
   });
+
+  it("sendPaymentReceiptEmail includes the invoice details in the HTML", async () => {
+    vi.stubEnv("NODE_ENV", "production");
+
+    const sent: Array<{ to: string; subject: string; html: string }> = [];
+
+    vi.doMock("resend", () => ({
+      Resend: vi.fn().mockImplementation(() => ({
+        emails: {
+          send: vi.fn().mockImplementation(async (params: { to: string; subject: string; html: string }) => {
+            sent.push(params);
+            return { data: { id: "mock-id" }, error: null };
+          }),
+        },
+      })),
+    }));
+
+    const { sendPaymentReceiptEmail } = await import("../src/lib/email");
+    await sendPaymentReceiptEmail("payer@test.com", { invoiceId: "inv-123", amount: 49.5, currency: "USD" });
+
+    expect(sent).toHaveLength(1);
+    expect(sent[0].to).toBe("payer@test.com");
+    expect(sent[0].html).toContain("inv-123");
+    expect(sent[0].html).toContain("49.5 USD");
+  });
 });

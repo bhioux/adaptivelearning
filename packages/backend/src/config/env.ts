@@ -12,8 +12,9 @@ export interface ParsedEnv {
   RATE_LIMIT_WINDOW_MS: number;
   OTEL_ENDPOINT: string | undefined;
   SENTRY_DSN: string | undefined;
-  STRIPE_SECRET_KEY: string | undefined;
-  STRIPE_WEBHOOK_SECRET: string | undefined;
+  BACHS_SECRET_KEY: string | undefined;
+  BACHS_WEBHOOK_SECRET: string | undefined;
+  BACHS_API_BASE: string;
   AI_SIDECAR_URL: string;
   LOG_LEVEL: string;
   SEED_PASSWORD: string;
@@ -67,8 +68,9 @@ export function parseEnv(input: Record<string, string | undefined>): ParsedEnv {
     RATE_LIMIT_WINDOW_MS: int(input, "RATE_LIMIT_WINDOW_MS", 60_000),
     OTEL_ENDPOINT: input.OTEL_ENDPOINT,
     SENTRY_DSN: input.SENTRY_DSN,
-    STRIPE_SECRET_KEY: input.STRIPE_SECRET_KEY,
-    STRIPE_WEBHOOK_SECRET: input.STRIPE_WEBHOOK_SECRET,
+    BACHS_SECRET_KEY: input.BACHS_SECRET_KEY,
+    BACHS_WEBHOOK_SECRET: input.BACHS_WEBHOOK_SECRET,
+    BACHS_API_BASE: input.BACHS_API_BASE ?? "https://api.bachs.io",
     AI_SIDECAR_URL: input.AI_SIDECAR_URL ?? "http://localhost:8010",
     LOG_LEVEL: input.LOG_LEVEL ?? "info",
     SEED_PASSWORD: input.SEED_PASSWORD ?? "adaptivelearning-dev-pass",

@@ -279,6 +279,7 @@ model invoices {
   amount      Float
   currency    String    @default("USD")
   status      String    @default("PENDING")
+  checkout_id String?   @map("checkout_id")
   created_at  DateTime  @default(now())
   paid_at     DateTime?
 

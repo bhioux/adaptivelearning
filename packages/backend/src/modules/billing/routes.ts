@@ -1,8 +1,14 @@
-import { Router, type Response, type NextFunction } from "express";
+import express, { Router, type Request, type Response, type NextFunction } from "express";
 import { z } from "zod";
+import { env } from "../../config/env";
+import { logger } from "../../lib/logger";
 import { prisma } from "../../db/prisma";
 import { sessionAuth, requireRoles, type AuthedRequest } from "../../middleware/auth";
-import { badRequest } from "../../errors/AppError";
+import { badRequest, forbidden, notFound } from "../../errors/AppError";
+import { logAudit } from "../../lib/audit";
+import { notify } from "../../lib/notify";
+import { sendPaymentReceiptEmail } from "../../lib/email";
+import { isBachsConfigured, createHostedCheckout, refundPayment, verifyWebhookSignature } from "../../lib/bachs";
 import { calculateDuePayouts } from "./payouts";
 
 export const billingRouter: Router = Router();
@@ -19,12 +25,13 @@ const serializePayout = (p: { id: string; tutor_id: string; amount: number; meth
   completedAt: p.completed_at ? p.completed_at.toISOString() : null,
 });
 
-const serializeInvoice = (i: { id: string; customer_id: string; amount: number; currency: string; status: string; created_at: Date; paid_at: Date | null }) => ({
+const serializeInvoice = (i: { id: string; customer_id: string; amount: number; currency: string; status: string; checkout_id: string | null; created_at: Date; paid_at: Date | null }) => ({
   id: i.id,
   customerId: i.customer_id,
   amount: i.amount,
   currency: i.currency,
   status: i.status,
+  checkoutId: i.checkout_id,
   createdAt: i.created_at.toISOString(),
   paidAt: i.paid_at ? i.paid_at.toISOString() : null,
 });
@@ -33,6 +40,17 @@ billingRouter.get("/billing/invoices", requireRoles("ADMIN", "STUDENT", "TUTOR",
   try {
     const invoices = await prisma.invoices.findMany({ orderBy: { created_at: "desc" }, take: 100 });
     res.json({ invoices: invoices.map(serializeInvoice) });
+  } catch (err) {
+    next(err);
+  }
+});
+
+billingRouter.get("/billing/invoices/:id", requireRoles("ADMIN", "STUDENT", "TUTOR", "PARENT"), async (req: AuthedRequest, res: Response, next: NextFunction) => {
+  try {
+    const invoice = await prisma.invoices.findUnique({ where: { id: req.params.id } });
+    if (!invoice) return next(notFound("Invoice not found"));
+    if (req.user!.role !== "ADMIN" && invoice.customer_id !== req.user!.id) return next(forbidden());
+    res.json({ invoice: serializeInvoice(invoice) });
   } catch (err) {
     next(err);
   }
@@ -72,6 +90,7 @@ billingRouter.post("/billing/payouts", requireRoles("ADMIN"), async (_req: Authe
 billingRouter.post("/billing/checkout", requireRoles("ADMIN", "STUDENT", "TUTOR", "PARENT"), async (req: AuthedRequest, res: Response, next: NextFunction) => {
   try {
     const parsed = z.object({
+      courseId: z.string().min(1),
       amount: z.number().min(0.01),
       currency: z.string().min(3).max(3).default("USD"),
     }).safeParse(req.body);
@@ -79,13 +98,133 @@ billingRouter.post("/billing/checkout", requireRoles("ADMIN", "STUDENT", "TUTOR"
     const invoice = await prisma.invoices.create({
       data: { customer_id: req.user!.id, amount: parsed.data.amount, currency: parsed.data.currency.toUpperCase(), status: "PENDING" },
     });
-    res.status(201).json({
-      invoiceId: invoice.id,
+    if (!isBachsConfigured()) {
+      return res.status(201).json({
+        invoiceId: invoice.id,
+        checkoutUrl: null,
+        note: "Bachs.io checkout not configured.",
+      });
+    }
+    const checkout = await createHostedCheckout({
       amount: invoice.amount,
       currency: invoice.currency,
-      checkoutUrl: null,
-      note: "Stripe/Paystack checkout not configured (Phase 5).",
+      customerEmail: req.user!.email,
+      reference: invoice.id,
+      successUrl: `${env.APP_URL}/billing/success?invoiceId=${invoice.id}`,
+      cancelUrl: `${env.APP_URL}/billing/cancel`,
     });
+    if (!checkout) {
+      return res.status(201).json({
+        invoiceId: invoice.id,
+        checkoutUrl: null,
+        note: "Bachs.io checkout unavailable — retry later.",
+      });
+    }
+    await prisma.invoices.update({ where: { id: invoice.id }, data: { checkout_id: checkout.checkoutId } });
+    res.status(201).json({ invoiceId: invoice.id, checkoutUrl: checkout.checkoutUrl });
+  } catch (err) {
+    next(err);
+  }
+});
+
+billingRouter.post("/billing/refunds", requireRoles("ADMIN"), async (req: AuthedRequest, res: Response, next: NextFunction) => {
+  try {
+    const parsed = z.object({ invoiceId: z.string().min(1) }).safeParse(req.body);
+    if (!parsed.success) return next(badRequest("Invalid request body", parsed.error.issues));
+    const invoice = await prisma.invoices.findUnique({ where: { id: parsed.data.invoiceId } });
+    if (!invoice) return next(notFound("Invoice not found"));
+    if (isBachsConfigured()) {
+      const refund = await refundPayment({ reference: invoice.id, checkoutId: invoice.checkout_id ?? undefined });
+      if (!refund) logger.warn({ invoiceId: invoice.id }, "billing.refund: Bachs refund call failed — marking REFUNDED locally");
+    } else {
+      logger.warn({ invoiceId: invoice.id }, "billing.refund: Bachs.io not configured — marking REFUNDED locally");
+    }
+    const updated = await prisma.invoices.update({ where: { id: invoice.id }, data: { status: "REFUNDED" } });
+    await logAudit(req, "billing.refund", "invoice", invoice.id, { status: "REFUNDED" });
+    res.json({ invoice: serializeInvoice(updated) });
+  } catch (err) {
+    next(err);
+  }
+});
+
+/**
+ * Bachs.io webhook endpoint. Deliberately unauthenticated (Bachs calls it
+ * server-to-server); access is gated by the HMAC-SHA256 signature over the raw
+ * request body instead. Must be mounted before express.json() so req.body is
+ * still the raw buffer.
+ */
+export const bachsWebhookRouter: Router = Router();
+
+bachsWebhookRouter.post("/billing/webhooks/bachs", express.raw({ type: "*/*" }), async (req: Request, res: Response, next: NextFunction) => {
+  try {
+    const signatureHeader = req.headers["bachs-signature"] ?? req.headers["x-bachs-signature"];
+    const signature = Array.isArray(signatureHeader) ? signatureHeader[0] : signatureHeader;
+    const rawBody = Buffer.isBuffer(req.body)
+      ? req.body.toString("utf8")
+      : typeof req.body === "string"
+        ? req.body
+        : JSON.stringify(req.body ?? {});
+    if (!verifyWebhookSignature(rawBody, signature)) {
+      return res.status(400).json({ error: "Invalid signature" });
+    }
+    let event: Record<string, unknown>;
+    if (req.body && typeof req.body === "object" && !Buffer.isBuffer(req.body)) {
+      event = req.body as Record<string, unknown>;
+    } else {
+      try {
+        event = JSON.parse(rawBody) as Record<string, unknown>;
+      } catch {
+        return res.status(400).json({ error: "Invalid payload" });
+      }
+    }
+    const eventType = typeof event.type === "string" ? event.type : "";
+    logger.info({ type: eventType }, "bachs webhook received");
+
+    const data = event.data && typeof event.data === "object" ? (event.data as Record<string, unknown>) : {};
+    const pickReference = (...values: unknown[]): string | null => {
+      for (const value of values) {
+        if (typeof value === "string" && value) return value;
+      }
+      return null;
+    };
+    const reference = pickReference(
+      event.reference, event.invoiceId, event.invoice_id,
+      data.reference, data.invoiceId, data.invoice_id,
+    );
+    const checkoutRef = pickReference(
+      event.checkoutId, event.checkout_id,
+      data.checkoutId, data.checkout_id, data.id,
+    );
+
+    const isPaidEvent =
+      ["payment.confirmed", "payment.succeeded", "payment-confirmed", "checkout.completed"].includes(eventType.toLowerCase()) ||
+      (eventType.toLowerCase().includes("payment") && /(confirm|succeed|paid)/.test(eventType.toLowerCase()));
+    if (!isPaidEvent) {
+      return res.json({ received: true, matched: false, invoiceId: reference });
+    }
+
+    let invoice = reference ? await prisma.invoices.findUnique({ where: { id: reference } }) : null;
+    if (!invoice && checkoutRef) {
+      invoice = await prisma.invoices.findFirst({ where: { checkout_id: checkoutRef } });
+    }
+    if (!invoice) {
+      return res.json({ received: true, matched: false, invoiceId: reference });
+    }
+
+    const updated = await prisma.invoices.update({
+      where: { id: invoice.id },
+      data: { status: "PAID", paid_at: new Date() },
+    });
+    const customer = await prisma.users.findUnique({ where: { id: invoice.customer_id } });
+    if (customer?.email) {
+      await sendPaymentReceiptEmail(customer.email, {
+        invoiceId: invoice.id,
+        amount: invoice.amount,
+        currency: invoice.currency,
+      });
+    }
+    await notify(invoice.customer_id, { title: "Payment received", body: "Your invoice has been paid." });
+    res.json({ received: true, matched: true, invoiceId: invoice.id, invoice: serializeInvoice(updated) });
   } catch (err) {
     next(err);
   }

@@ -74,6 +74,26 @@ export async function sendReminderEmail(to: string, params: ReminderEmailParams)
   });
 }
 
+export interface PaymentReceiptEmailParams {
+  invoiceId: string;
+  amount: number;
+  currency: string;
+}
+
+export async function sendPaymentReceiptEmail(to: string, params: PaymentReceiptEmailParams): Promise<void> {
+  const { invoiceId, amount, currency } = params;
+  await sendEmail({
+    to,
+    subject: "Your payment receipt",
+    html: `
+      <h1>Payment Received</h1>
+      <p>Thanks for your payment. Invoice <strong>${invoiceId}</strong> for <strong>${amount} ${currency}</strong> is now marked as paid.</p>
+      <p>You can view the invoice from your dashboard.</p>
+    `,
+    text: `Payment received for invoice ${invoiceId}: ${amount} ${currency}.`,
+  });
+}
+
 export interface ProgressReportEmailParams {
   name: string;
   reportHtml: string;

@@ -22,6 +22,9 @@ describe("parseEnv", () => {
     expect(env.RATE_LIMIT_MAX).toBe(300);
     expect(env.RATE_LIMIT_WINDOW_MS).toBe(60_000);
     expect(env.CORS_ORIGIN).toBeTruthy();
+    expect(env.BACHS_API_BASE).toBe("https://api.bachs.io");
+    expect(env.BACHS_SECRET_KEY).toBeUndefined();
+    expect(env.BACHS_WEBHOOK_SECRET).toBeUndefined();
   });
 
   it("parses provided values", async () => {
@@ -29,5 +32,21 @@ describe("parseEnv", () => {
     const env = parseEnv({ DATABASE_URL: "postgres://x", REDIS_URL: "redis://x", JWT_ACCESS_SECRET: "a", JWT_REFRESH_SECRET: "b", PORT: "9000", ACCESS_TOKEN_TTL_MINUTES: "10" });
     expect(env.PORT).toBe(9000);
     expect(env.ACCESS_TOKEN_TTL_MINUTES).toBe(10);
+  });
+
+  it("parses provided Bachs values", async () => {
+    const { parseEnv } = await import("../src/config/env");
+    const env = parseEnv({
+      DATABASE_URL: "postgres://x",
+      REDIS_URL: "redis://x",
+      JWT_ACCESS_SECRET: "a",
+      JWT_REFRESH_SECRET: "b",
+      BACHS_SECRET_KEY: "bachs_test_key",
+      BACHS_WEBHOOK_SECRET: "bachs_test_wh",
+      BACHS_API_BASE: "https://bachs.example.com",
+    });
+    expect(env.BACHS_SECRET_KEY).toBe("bachs_test_key");
+    expect(env.BACHS_WEBHOOK_SECRET).toBe("bachs_test_wh");
+    expect(env.BACHS_API_BASE).toBe("https://bachs.example.com");
   });
 });
