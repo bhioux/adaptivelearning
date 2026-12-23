@@ -6,5 +6,12 @@ export default defineConfig({
     include: ["src/**/*.test.ts", "tests/**/*.test.ts"],
     testTimeout: 20000,
     hookTimeout: 20000,
+    forceRerunTriggers: [],
+    pool: "forks",
+    poolOptions: {
+      forks: {
+        singleFork: false,
+      },
+    },
   },
 });

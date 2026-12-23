@@ -38,6 +38,7 @@ export interface ParsedEnv {
   CLOUDINARY_CLOUD_NAME: string | undefined;
   CLOUDINARY_API_KEY: string | undefined;
   CLOUDINARY_API_SECRET: string | undefined;
+  FREE_LLM_API_KEY: string | undefined;
 }
 
 const required = (input: Record<string, string | undefined>, name: string): string => {
@@ -92,6 +93,7 @@ export function parseEnv(input: Record<string, string | undefined>): ParsedEnv {
     CLOUDINARY_CLOUD_NAME: input.CLOUDINARY_CLOUD_NAME,
     CLOUDINARY_API_KEY: input.CLOUDINARY_API_KEY,
     CLOUDINARY_API_SECRET: input.CLOUDINARY_API_SECRET,
+    FREE_LLM_API_KEY: input.FREE_LLM_API_KEY,
   };
 }
 

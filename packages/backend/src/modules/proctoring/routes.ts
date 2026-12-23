@@ -105,6 +105,72 @@ proctoringRouter.post("/proctoring/sessions/:id/end", requireRoles("STUDENT", "T
   }
 });
 
+proctoringRouter.get("/proctoring/sessions", requireRoles("TUTOR", "ADMIN"), async (req: AuthedRequest, res: Response, next: NextFunction) => {
+  try {
+    const limit = Math.min(Number(req.query.limit) || 50, 200);
+    const offset = Number(req.query.offset) || 0;
+
+    if (req.user!.role === "ADMIN") {
+      const sessions = await prisma.proctoring_sessions.findMany({
+        skip: offset,
+        take: limit,
+        orderBy: { started_at: "desc" },
+        include: { _count: { select: { incidents: true } } },
+      });
+      return res.json(
+        sessions.map((s) => ({
+          id: s.id,
+          lessonId: s.lesson_id,
+          integrityScore: s.integrity_score,
+          incidentCount: s._count.incidents,
+          createdAt: s.started_at.toISOString(),
+        })),
+      );
+    }
+
+    // TUTOR: get enrolled student ids from their class arms
+    const arms = await prisma.class_arms.findMany({
+      where: { assigned_tutor_id: req.user!.id },
+      select: { class_id: true },
+    });
+    const classIds = arms.map((a) => a.class_id);
+
+    if (classIds.length === 0) {
+      return res.json([]);
+    }
+
+    const enrollments = await prisma.class_enrollments.findMany({
+      where: { class_id: { in: classIds } },
+      select: { user_id: true },
+    });
+    const studentIds = [...new Set(enrollments.map((e) => e.user_id))];
+
+    if (studentIds.length === 0) {
+      return res.json([]);
+    }
+
+    const sessions = await prisma.proctoring_sessions.findMany({
+      where: { user_id: { in: studentIds } },
+      skip: offset,
+      take: limit,
+      orderBy: { started_at: "desc" },
+      include: { _count: { select: { incidents: true } } },
+    });
+
+    res.json(
+      sessions.map((s) => ({
+        id: s.id,
+        lessonId: s.lesson_id,
+        integrityScore: s.integrity_score,
+        incidentCount: s._count.incidents,
+        createdAt: s.started_at.toISOString(),
+      })),
+    );
+  } catch (err) {
+    next(err);
+  }
+});
+
 proctoringRouter.get("/proctoring/scores/:sessionId", requireRoles("TUTOR", "ADMIN"), async (req: AuthedRequest, res: Response, next: NextFunction) => {
   try {
     const session = await prisma.proctoring_sessions.findUnique({

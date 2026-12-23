@@ -29,6 +29,9 @@ describe("progress report aggregation", () => {
         submissions: {
           findMany: vi.fn().mockResolvedValue(mockSubmissions),
         },
+        parent_student_map: {
+          findMany: vi.fn().mockResolvedValue([]),
+        },
       },
     }));
 

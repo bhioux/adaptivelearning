@@ -12,6 +12,7 @@ import { CoursePlayerPage } from "./pages/courses";
 import { LiveClassPage } from "./pages/live";
 import { NotificationPrefsPage } from "./pages/notifications";
 import { FeedPage } from "./pages/social/FeedPage";
+import { TutorApplicationPage } from "./pages/tutor/TutorApplicationPage";
 import type { Role } from "@al/shared";
 
 // Create a client
@@ -122,6 +123,7 @@ function AppContent() {
             <Route path="/live/:sessionId" element={<LiveClassPage />} />
             <Route path="/notifications/prefs" element={<NotificationPrefsPage />} />
             <Route path="/feed" element={<FeedPage />} />
+            <Route path="/tutor/apply" element={<TutorApplicationPage />} />
           </Route>
 
           {/* Admin-only routes */}

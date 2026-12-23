@@ -394,3 +394,36 @@ export interface FeedResponse {
   items: FeedItem[];
   prefs: SocialFeedPrefs | null;
 }
+
+export interface TutorApplication {
+  id: string;
+  userId: string;
+  resumeUrl: string | null;
+  subjects: string[];
+  availability: Record<string, unknown>;
+  experienceYears: number;
+  parsedSkills: unknown | null;
+  aiSummary: string | null;
+  status: string;
+  reviewedBy: string | null;
+  reviewedAt: string | null;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface TutorApplicationResponse extends TutorApplication {
+  user?: { email: string };
+}
+
+export interface ProctoringSessionResponse {
+  id: string;
+  lessonId: string | null;
+  integrityScore: number;
+  incidentCount: number;
+  createdAt: string;
+}
+
+export interface ProctoringIncidentRequest {
+  type: string;
+  severity?: number;
+}

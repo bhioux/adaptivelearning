@@ -51,6 +51,7 @@ model users {
   lesson_progress     lesson_progress[]
   certificates        certificates[]
   live_chat_messages  live_chat_messages[]
+  tutor_applications  tutor_applications?
 }
 
 model email_verification_tokens {
@@ -452,4 +453,21 @@ model news_items {
   created_at   DateTime @default(now()) @map("created_at")
   @@index([status])
   @@index([published_at])
+}
+
+model tutor_applications {
+  id               String    @id @default(uuid())
+  user_id          String    @unique @map("user_id")
+  resume_url       String?   @map("resume_url")
+  subjects         Json      @default("[]")
+  availability     Json      @default("{}")
+  experience_years Int       @default(0) @map("experience_years")
+  parsed_skills    Json?     @map("parsed_skills")
+  ai_summary       String?   @db.Text @map("ai_summary")
+  status           String    @default("pending")
+  reviewed_by      String?   @map("reviewed_by")
+  reviewed_at      DateTime? @map("reviewed_at")
+  created_at       DateTime  @default(now()) @map("created_at")
+  updated_at       DateTime  @updatedAt @map("updated_at")
+  user             users     @relation(fields: [user_id], references: [id])
 }

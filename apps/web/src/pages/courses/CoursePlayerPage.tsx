@@ -2,7 +2,7 @@
  * CoursePlayerPage — course module/lesson browser with video and adaptive quiz.
  */
 
-import { useState } from "react";
+import { useState, useEffect, useRef } from "react";
 import { useParams } from "react-router-dom";
 import { MainLayout } from "../../layouts/MainLayout";
 import { VideoPlayer } from "../../components/courses/VideoPlayer";
@@ -45,8 +45,62 @@ function QuizSection({ lessonId, courseId }: { lessonId: string; courseId: strin
   const [certResult, setCertResult] = useState<CertificateResponse | null>(null);
   const [certLoading, setCertLoading] = useState(false);
 
+  const proctoringSessionIdRef = useRef<string | null>(null);
+
+  useEffect(() => {
+    if (!started || user?.role !== "STUDENT") return;
+
+    // Start proctoring session
+    api
+      .post<{ id: string }>("/api/v1/proctoring/sessions", { lessonId })
+      .then((res) => {
+        proctoringSessionIdRef.current = res.id;
+      })
+      .catch(() => {
+        // best-effort
+      });
+
+    const reportIncident = (type: string, severity: number) => {
+      const id = proctoringSessionIdRef.current;
+      if (!id) return;
+      api
+        .post(`/api/v1/proctoring/sessions/${id}/incident`, { type, severity })
+        .catch(() => {});
+    };
+
+    const handleVisibilityChange = () => {
+      if (document.hidden) reportIncident("tab_switch", 2);
+    };
+    const handleBlur = () => reportIncident("blur", 1);
+    const handleFullscreenChange = () => {
+      if (!document.fullscreenElement) reportIncident("fullscreen_exit", 1);
+    };
+
+    document.addEventListener("visibilitychange", handleVisibilityChange);
+    window.addEventListener("blur", handleBlur);
+    document.addEventListener("fullscreenchange", handleFullscreenChange);
+
+    return () => {
+      document.removeEventListener("visibilitychange", handleVisibilityChange);
+      window.removeEventListener("blur", handleBlur);
+      document.removeEventListener("fullscreenchange", handleFullscreenChange);
+    };
+  }, [started, user?.role, lessonId]);
+
   const handleQuizComplete = async (items: SessionItem[]) => {
     setQuizDone(true);
+
+    // End proctoring session before progress calls
+    const proctoringId = proctoringSessionIdRef.current;
+    if (proctoringId) {
+      try {
+        await api.post(`/api/v1/proctoring/sessions/${proctoringId}/end`, {});
+      } catch {
+        // best-effort
+      }
+      proctoringSessionIdRef.current = null;
+    }
+
     try {
       await api.post("/api/v1/progress", {
         lessonId,
@@ -195,7 +249,14 @@ function QuizSection({ lessonId, courseId }: { lessonId: string; courseId: strin
   return (
     <Card className="mt-6">
       <CardHeader>
-        <h3 className="text-heading-sm font-semibold text-text">Quiz</h3>
+        <div className="flex items-center gap-2">
+          <h3 className="text-heading-sm font-semibold text-text">Quiz</h3>
+          {user?.role === "STUDENT" && (
+            <span className="inline-flex items-center gap-1 text-caption text-text-muted bg-surface-2 border border-border-subtle rounded px-2 py-0.5">
+              🔒 Monitored
+            </span>
+          )}
+        </div>
       </CardHeader>
       <CardBody className="flex flex-col gap-3">
         <p className="text-body-sm text-text">{question}</p>

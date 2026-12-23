@@ -8,7 +8,7 @@ import { DashboardLayout } from "../../layouts/DashboardLayout";
 import { Card, CardHeader, CardBody, Spinner, Button } from "../../components/ui";
 import { useApiQuery } from "../../hooks/useApi";
 import { api, AppError } from "../../lib/api";
-import type { UserAdmin, AuditLogEntry, TutorWorkLog } from "@al/shared";
+import type { UserAdmin, AuditLogEntry, TutorWorkLog, TutorApplicationResponse } from "@al/shared";
 
 interface ClassArm {
   id: string;
@@ -24,7 +24,7 @@ interface ClassItem {
   arms?: ClassArm[];
 }
 
-type Tab = "users" | "classes" | "audit" | "worklogs" | "content" | "news";
+type Tab = "users" | "classes" | "audit" | "worklogs" | "content" | "news" | "tutors";
 
 export function AdminDashboard() {
   const [activeTab, setActiveTab] = useState<Tab>("users");
@@ -62,6 +62,14 @@ export function AdminDashboard() {
     '/api/v1/news?status=pending&limit=50',
     { enabled: activeTab === 'news' },
   );
+
+  const tutorApps = useApiQuery<{ applications: TutorApplicationResponse[]; total: number }>(
+    ["tutor", "applications", "pending"],
+    "/api/v1/tutor/applications?status=pending&limit=50",
+    { enabled: activeTab === "tutors" },
+  );
+
+  const [approvingId, setApprovingId] = useState<string | null>(null);
 
   const handleDeleteUser = async (id: string, email: string) => {
     if (!window.confirm(`Delete user ${email}? This cannot be undone.`)) return;
@@ -137,6 +145,19 @@ export function AdminDashboard() {
     }
   };
 
+  const handleTutorAppAction = async (id: string, status: "approved" | "rejected") => {
+    setApprovingId(id);
+    setActionError("");
+    try {
+      await api.patch(`/api/v1/tutor/applications/${id}`, { status });
+      tutorApps.refetch();
+    } catch (err) {
+      setActionError(err instanceof AppError ? err.message : "Failed to update application.");
+    } finally {
+      setApprovingId(null);
+    }
+  };
+
   const tabs: { key: Tab; label: string }[] = [
     { key: "users", label: "Users" },
     { key: "classes", label: "Classes" },
@@ -144,6 +165,7 @@ export function AdminDashboard() {
     { key: "worklogs", label: "Work Logs" },
     { key: "content", label: "Content" },
     { key: "news", label: "News" },
+    { key: "tutors", label: "Tutors" },
   ];
 
   return (
@@ -484,6 +506,69 @@ export function AdminDashboard() {
                             variant="danger"
                             disabled={moderatingId === item.id}
                             onClick={() => handleModerateItem(item.id, 'rejected')}
+                          >
+                            Reject
+                          </Button>
+                        </td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            )}
+          </CardBody>
+        </Card>
+      )}
+
+      {/* Tutors Tab */}
+      {activeTab === "tutors" && (
+        <Card>
+          <CardHeader>
+            <h2 className="text-heading-sm font-semibold text-text">Tutor Applications</h2>
+          </CardHeader>
+          <CardBody>
+            {tutorApps.isLoading && <div className="flex justify-center py-4"><Spinner /></div>}
+            {tutorApps.isError && <p className="text-danger text-body-sm">Failed to load tutor applications.</p>}
+            {tutorApps.data && tutorApps.data.applications.length === 0 && (
+              <p className="text-text-muted text-body-sm">No pending tutor applications.</p>
+            )}
+            {tutorApps.data && tutorApps.data.applications.length > 0 && (
+              <div className="overflow-x-auto">
+                <table className="w-full text-body-sm">
+                  <thead>
+                    <tr className="border-b border-border-subtle text-text-muted text-left">
+                      <th className="pb-2 pr-4 font-medium">Email</th>
+                      <th className="pb-2 pr-4 font-medium">Subjects</th>
+                      <th className="pb-2 pr-4 font-medium">Experience</th>
+                      <th className="pb-2 pr-4 font-medium">AI Summary</th>
+                      <th className="pb-2 font-medium">Actions</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {tutorApps.data.applications.map((app) => (
+                      <tr key={app.id} className="border-b border-border-subtle last:border-0">
+                        <td className="py-2 pr-4 text-text">{app.user?.email ?? "—"}</td>
+                        <td className="py-2 pr-4 text-text-muted">
+                          {Array.isArray(app.subjects) ? (app.subjects as string[]).join(", ") : "—"}
+                        </td>
+                        <td className="py-2 pr-4 text-text">{app.experienceYears} yr(s)</td>
+                        <td className="py-2 pr-4 text-text-muted max-w-[200px] truncate">
+                          {app.aiSummary ?? "—"}
+                        </td>
+                        <td className="py-2 flex gap-2">
+                          <Button
+                            size="sm"
+                            variant="outline"
+                            disabled={approvingId === app.id}
+                            onClick={() => handleTutorAppAction(app.id, "approved")}
+                          >
+                            Approve
+                          </Button>
+                          <Button
+                            size="sm"
+                            variant="danger"
+                            disabled={approvingId === app.id}
+                            onClick={() => handleTutorAppAction(app.id, "rejected")}
                           >
                             Reject
                           </Button>

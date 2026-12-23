@@ -6,6 +6,7 @@ import { DashboardLayout } from "../../layouts/DashboardLayout";
 import { Card, CardHeader, CardBody, Spinner } from "../../components/ui";
 import { useApiQuery } from "../../hooks/useApi";
 import { useAuth } from "../../hooks/useAuth";
+import type { ProctoringSessionResponse } from "@al/shared";
 
 interface ClassItem {
   id: string;
@@ -42,6 +43,12 @@ export function TutorDashboard() {
   const billingStats = useApiQuery<TutorStats>(
     ["billing", "tutor-stats", user?.id],
     `/api/v1/billing/tutor-stats/${user?.id ?? ""}`,
+    { enabled: !!user?.id }
+  );
+
+  const proctoringSessions = useApiQuery<ProctoringSessionResponse[]>(
+    ["proctoring", "sessions", "tutor"],
+    "/api/v1/proctoring/sessions",
     { enabled: !!user?.id }
   );
 
@@ -150,6 +157,64 @@ export function TutorDashboard() {
                   </div>
                 )}
               </dl>
+            )}
+          </CardBody>
+        </Card>
+
+        {/* Proctoring */}
+        <Card className="md:col-span-2">
+          <CardHeader>
+            <h2 className="text-heading-sm font-semibold text-text">Proctoring</h2>
+          </CardHeader>
+          <CardBody>
+            {proctoringSessions.isLoading && (
+              <div className="flex justify-center py-4">
+                <Spinner />
+              </div>
+            )}
+            {proctoringSessions.isError && (
+              <p className="text-danger text-body-sm">Failed to load proctoring sessions.</p>
+            )}
+            {proctoringSessions.data && proctoringSessions.data.length === 0 && (
+              <p className="text-text-muted text-body-sm">No proctoring sessions found.</p>
+            )}
+            {proctoringSessions.data && proctoringSessions.data.length > 0 && (
+              <div className="overflow-x-auto">
+                <table className="w-full text-body-sm">
+                  <thead>
+                    <tr className="border-b border-border-subtle text-text-muted text-left">
+                      <th className="pb-2 pr-4 font-medium">Session ID</th>
+                      <th className="pb-2 pr-4 font-medium">Lesson ID</th>
+                      <th className="pb-2 pr-4 font-medium">Integrity Score</th>
+                      <th className="pb-2 font-medium">Incidents</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {proctoringSessions.data.map((s) => {
+                      const scoreColor =
+                        s.integrityScore >= 80
+                          ? "text-success"
+                          : s.integrityScore >= 50
+                            ? "text-yellow-500"
+                            : "text-danger";
+                      return (
+                        <tr key={s.id} className="border-b border-border-subtle last:border-0">
+                          <td className="py-2 pr-4 text-text font-mono text-caption">
+                            {s.id.slice(0, 8)}
+                          </td>
+                          <td className="py-2 pr-4 text-text-muted font-mono text-caption">
+                            {s.lessonId ? s.lessonId.slice(0, 8) : "—"}
+                          </td>
+                          <td className={`py-2 pr-4 font-semibold ${scoreColor}`}>
+                            {s.integrityScore.toFixed(1)}
+                          </td>
+                          <td className="py-2 text-text">{s.incidentCount}</td>
+                        </tr>
+                      );
+                    })}
+                  </tbody>
+                </table>
+              </div>
             )}
           </CardBody>
         </Card>

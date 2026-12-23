@@ -3,6 +3,7 @@ import { env } from "../config/env";
 import { logger } from "../lib/logger";
 import { prisma } from "../db/prisma";
 import { sendProgressReportEmail } from "../lib/email";
+import { notify } from "../lib/notify";
 
 const redisConnection = { url: env.REDIS_URL, maxRetriesPerRequest: 1 };
 
@@ -48,6 +49,65 @@ export async function runProgressReportsJob(job: Job): Promise<void> {
 
   await sendProgressReportEmail(user.email, { name, reportHtml });
   logger.info({ userId, count, avgScore, lessonsAttempted }, "progress report email sent");
+
+  // Parent summary notifications
+  const plainText = reportHtml.replace(/<[^>]+>/g, " ").replace(/\s+/g, " ").trim();
+  let summaryText: string;
+
+  const templateSummary = `This week ${name} completed ${lessonsAttempted} lessons and submitted ${count} answers with an average score of ${avgScore.toFixed(1)}.`;
+
+  if (env.FREE_LLM_API_KEY) {
+    try {
+      const response = await fetch("https://openrouter.ai/api/v1/chat/completions", {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          Authorization: `Bearer ${env.FREE_LLM_API_KEY}`,
+        },
+        body: JSON.stringify({
+          model: "meta-llama/llama-3.2-3b-instruct:free",
+          messages: [
+            {
+              role: "system",
+              content:
+                "You are a concise summarizer. Respond with a single sentence of 200 characters or less.",
+            },
+            {
+              role: "user",
+              content: `Summarize this student progress report in under 200 chars: ${plainText}`,
+            },
+          ],
+          max_tokens: 80,
+        }),
+      });
+
+      if (response.ok) {
+        const data = (await response.json()) as {
+          choices?: Array<{ message?: { content?: string } }>;
+        };
+        const content = data.choices?.[0]?.message?.content?.trim();
+        summaryText = content && content.length > 0 ? content.slice(0, 200) : templateSummary;
+      } else {
+        summaryText = templateSummary;
+      }
+    } catch {
+      summaryText = templateSummary;
+    }
+  } else {
+    summaryText = templateSummary;
+  }
+
+  const parentLinks = await prisma.parent_student_map.findMany({
+    where: { student_id: userId },
+    select: { parent_id: true },
+  });
+
+  for (const parentLink of parentLinks) {
+    await notify(parentLink.parent_id, {
+      title: "Weekly Progress Update",
+      body: summaryText,
+    });
+  }
 }
 
 function buildReportHtml(stats: {

@@ -17,6 +17,7 @@ import { interopRouter } from "./modules/interop/routes";
 import { adaptiveRouter } from "./modules/adaptive/routes";
 import { notificationsRouter } from "./modules/notifications/routes";
 import { jobsRouter } from "./modules/jobs/routes";
+import { tutorRouter } from "./modules/tutor/routes";
 import { startWorkers } from "./jobs";
 import { initSentry } from "./observability/sentry";
 import { initOtel } from "./observability/otel";
@@ -45,6 +46,7 @@ app.use("/api/v1", newsRouter);
   app.use("/api/v1", adaptiveRouter);
   app.use("/api/v1", notificationsRouter);
   app.use("/api/v1", jobsRouter);
+app.use("/api/v1", tutorRouter);
 
 app.use(errorHandler);
 
