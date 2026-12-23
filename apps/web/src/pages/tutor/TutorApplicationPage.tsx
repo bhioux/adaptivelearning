@@ -250,12 +250,21 @@ export function TutorApplicationPage() {
                   placeholder="https://example.com/resume.pdf"
                   className="border border-border-subtle rounded-md px-3 py-2 text-body-sm bg-surface text-text"
                 />
+                {resumeUrl.trim() !== "" && (() => {
+                  try { new URL(resumeUrl); return null; }
+                  catch { return <p className="text-danger text-caption">Please enter a valid URL (e.g. https://example.com/resume.pdf)</p>; }
+                })()}
               </div>
               <div className="flex justify-between">
                 <Button variant="outline" onClick={() => setStep(3)}>
                   Back
                 </Button>
-                <Button onClick={() => setStep(5)}>Next</Button>
+                <Button
+                  onClick={() => setStep(5)}
+                  disabled={resumeUrl.trim() !== "" && (() => { try { new URL(resumeUrl); return false; } catch { return true; } })()}
+                >
+                  Next
+                </Button>
               </div>
             </CardBody>
           </>

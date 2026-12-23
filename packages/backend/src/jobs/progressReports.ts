@@ -102,12 +102,16 @@ export async function runProgressReportsJob(job: Job): Promise<void> {
     select: { parent_id: true },
   });
 
-  for (const parentLink of parentLinks) {
-    await notify(parentLink.parent_id, {
-      title: "Weekly Progress Update",
-      body: summaryText,
-    });
-  }
+  // Fire-and-forget per parent so a single failure doesn't retry the whole job
+  // and cause duplicate notifications for already-notified parents.
+  await Promise.allSettled(
+    parentLinks.map((parentLink) =>
+      notify(parentLink.parent_id, {
+        title: "Weekly Progress Update",
+        body: summaryText,
+      }).catch((err) => logger.warn({ err, parentId: parentLink.parent_id }, "failed to notify parent")),
+    ),
+  );
 }
 
 function buildReportHtml(stats: {

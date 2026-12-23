@@ -128,6 +128,21 @@ tutorRouter.post(
 
       const aiSummary = await generateAiSummary(subjects, availabilityDays, experienceYears);
 
+      // Guard: preserve reviewed state — approved/rejected applications cannot be
+      // silently reset to pending. The tutor must contact support or an admin must
+      // reset the status first.
+      const existing = await prisma.tutor_applications.findUnique({
+        where: { user_id: req.user!.id },
+        select: { status: true, reviewed_by: true, reviewed_at: true },
+      });
+      if (existing && existing.status !== "pending") {
+        return res.status(409).json({
+          code: "CONFLICT",
+          message: `Your application has already been ${existing.status}. Contact an administrator to reopen it.`,
+          status: existing.status,
+        });
+      }
+
       const application = await prisma.tutor_applications.upsert({
         where: { user_id: req.user!.id },
         update: {

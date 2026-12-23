@@ -110,34 +110,50 @@ proctoringRouter.get("/proctoring/sessions", requireRoles("TUTOR", "ADMIN"), asy
     const limit = Math.min(Number(req.query.limit) || 50, 200);
     const offset = Number(req.query.offset) || 0;
 
+    const sessionMapper = (s: {
+      id: string;
+      lesson_id: string | null;
+      integrity_score: number;
+      started_at: Date;
+      _count: { incidents: number };
+    }) => ({
+      id: s.id,
+      lessonId: s.lesson_id,
+      integrityScore: s.integrity_score,
+      incidentCount: s._count.incidents,
+      createdAt: s.started_at.toISOString(),
+    });
+
     if (req.user!.role === "ADMIN") {
-      const sessions = await prisma.proctoring_sessions.findMany({
-        skip: offset,
-        take: limit,
-        orderBy: { started_at: "desc" },
-        include: { _count: { select: { incidents: true } } },
-      });
-      return res.json(
-        sessions.map((s) => ({
-          id: s.id,
-          lessonId: s.lesson_id,
-          integrityScore: s.integrity_score,
-          incidentCount: s._count.incidents,
-          createdAt: s.started_at.toISOString(),
-        })),
-      );
+      const [sessions, total] = await prisma.$transaction([
+        prisma.proctoring_sessions.findMany({
+          skip: offset,
+          take: limit,
+          orderBy: { started_at: "desc" },
+          include: { _count: { select: { incidents: true } } },
+        }),
+        prisma.proctoring_sessions.count(),
+      ]);
+      return res.json({ sessions: sessions.map(sessionMapper), total, limit, offset });
     }
 
-    // TUTOR: get enrolled student ids from their class arms
+    // TUTOR: scope to students enrolled in the tutor's assigned arms only
     const arms = await prisma.class_arms.findMany({
       where: { assigned_tutor_id: req.user!.id },
+      select: { id: true },
+    });
+    const armIds = arms.map((a) => a.id);
+
+    if (armIds.length === 0) {
+      return res.json({ sessions: [], total: 0, limit, offset });
+    }
+
+    // class_enrollments has class_id — scope to classes belonging to those arms
+    const armDetails = await prisma.class_arms.findMany({
+      where: { id: { in: armIds } },
       select: { class_id: true },
     });
-    const classIds = arms.map((a) => a.class_id);
-
-    if (classIds.length === 0) {
-      return res.json([]);
-    }
+    const classIds = armDetails.map((a) => a.class_id);
 
     const enrollments = await prisma.class_enrollments.findMany({
       where: { class_id: { in: classIds } },
@@ -146,26 +162,21 @@ proctoringRouter.get("/proctoring/sessions", requireRoles("TUTOR", "ADMIN"), asy
     const studentIds = [...new Set(enrollments.map((e) => e.user_id))];
 
     if (studentIds.length === 0) {
-      return res.json([]);
+      return res.json({ sessions: [], total: 0, limit, offset });
     }
 
-    const sessions = await prisma.proctoring_sessions.findMany({
-      where: { user_id: { in: studentIds } },
-      skip: offset,
-      take: limit,
-      orderBy: { started_at: "desc" },
-      include: { _count: { select: { incidents: true } } },
-    });
+    const [sessions, total] = await prisma.$transaction([
+      prisma.proctoring_sessions.findMany({
+        where: { user_id: { in: studentIds } },
+        skip: offset,
+        take: limit,
+        orderBy: { started_at: "desc" },
+        include: { _count: { select: { incidents: true } } },
+      }),
+      prisma.proctoring_sessions.count({ where: { user_id: { in: studentIds } } }),
+    ]);
 
-    res.json(
-      sessions.map((s) => ({
-        id: s.id,
-        lessonId: s.lesson_id,
-        integrityScore: s.integrity_score,
-        incidentCount: s._count.incidents,
-        createdAt: s.started_at.toISOString(),
-      })),
-    );
+    res.json({ sessions: sessions.map(sessionMapper), total, limit, offset });
   } catch (err) {
     next(err);
   }
