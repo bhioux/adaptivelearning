@@ -13,6 +13,7 @@ import {
 import { useApiQuery } from "../../hooks/useApi";
 import { api, AppError } from "../../lib/api";
 import type { LinkedStudent } from "@al/shared";
+import { SneakPeekEmbed } from "../../components/live/SneakPeekEmbed";
 
 export function ParentDashboard() {
   const students = useApiQuery<LinkedStudent[]>(["parents", "students"], "/api/v1/parents/students");
@@ -23,6 +24,11 @@ export function ParentDashboard() {
   const [peekLoading, setPeekLoading] = useState(false);
   const [peekError, setPeekError] = useState("");
   const [peekSuccess, setPeekSuccess] = useState(false);
+  const [sneakPeekEmbed, setSneakPeekEmbed] = useState<{
+    token: string;
+    roomId: string;
+    expiresAt: string;
+  } | null>(null);
 
   const openPeek = (student: LinkedStudent) => {
     setSelectedStudent(student);
@@ -40,8 +46,13 @@ export function ParentDashboard() {
     setPeekLoading(true);
     setPeekError("");
     try {
-      await api.post(`/api/v1/parents/sneak_peek/sessions/${sessionId}`, { durationSeconds: 300 });
+      const response = await api.post<import('@al/shared').SneakPeekTokenResponse>(
+        `/api/v1/parents/sneak_peek/sessions/${sessionId}`,
+        { durationSeconds: 120 }
+      );
+      setSneakPeekEmbed({ token: response.token, roomId: response.roomId, expiresAt: response.expiresAt });
       setPeekSuccess(true);
+      setModalOpen(false);
     } catch (err) {
       const message = err instanceof AppError ? err.message : "Failed to request sneak peek.";
       setPeekError(message);
@@ -87,6 +98,15 @@ export function ParentDashboard() {
           )}
         </CardBody>
       </Card>
+
+      {sneakPeekEmbed && (
+        <SneakPeekEmbed
+          token={sneakPeekEmbed.token}
+          roomId={sneakPeekEmbed.roomId}
+          expiresAt={sneakPeekEmbed.expiresAt}
+          onClose={() => setSneakPeekEmbed(null)}
+        />
+      )}
 
       <Modal isOpen={modalOpen} onClose={() => setModalOpen(false)}>
         <ModalHeader>
