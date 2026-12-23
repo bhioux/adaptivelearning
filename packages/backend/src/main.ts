@@ -16,10 +16,11 @@ import { proctoringRouter } from "./modules/proctoring/routes";
 import { interopRouter } from "./modules/interop/routes";
 import { adaptiveRouter } from "./modules/adaptive/routes";
 import { notificationsRouter } from "./modules/notifications/routes";
+import { jobsRouter } from "./modules/jobs/routes";
 import { startWorkers } from "./jobs";
 import { initSentry } from "./observability/sentry";
 import { initOtel } from "./observability/otel";
-import { startQueues } from "./lib/queue";
+import { startQueues, startScheduler } from "./lib/queue";
 
 initSentry();
 initOtel();
@@ -43,6 +44,7 @@ app.use("/api/v1", newsRouter);
   app.use("/api/v1", interopRouter);
   app.use("/api/v1", adaptiveRouter);
   app.use("/api/v1", notificationsRouter);
+  app.use("/api/v1", jobsRouter);
 
 app.use(errorHandler);
 
@@ -50,6 +52,7 @@ const server = app.listen(env.PORT, () => {
   logger.info({ port: env.PORT, node: process.version }, "API server listening");
   startWorkers().catch((err) => logger.error({ err }, "worker startup failed"));
   startQueues().catch((err) => logger.error({ err }, "queue startup failed"));
+  startScheduler().catch((err) => logger.error({ err }, "scheduler startup failed"));
 });
 
 process.on("SIGTERM", async () => {

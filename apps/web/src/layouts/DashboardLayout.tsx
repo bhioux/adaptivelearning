@@ -7,6 +7,7 @@ import { Link, useLocation } from "react-router-dom";
 import { cn } from "../lib/utils";
 import { useAuth } from "../hooks/useAuth";
 import { MainLayout } from "./MainLayout";
+import { useApiQuery } from "../hooks/useApi";
 
 export interface DashboardLayoutProps {
   children: React.ReactNode;
@@ -16,6 +17,12 @@ export const DashboardLayout = forwardRef<HTMLDivElement, DashboardLayoutProps>(
   ({ children }, ref) => {
     const { user } = useAuth();
     const location = useLocation();
+
+    const notificationsQuery = useApiQuery<{ unread: number }>(
+      ["notifications-unread"],
+      "/api/v1/notifications",
+    );
+    const unreadCount = notificationsQuery.data?.unread ?? 0;
 
     // Navigation items based on role
     const commonNav = [
@@ -49,15 +56,19 @@ export const DashboardLayout = forwardRef<HTMLDivElement, DashboardLayoutProps>(
       { to: "/reports", label: "Reports", icon: "chart" },
     ];
 
+    const inboxNavItem = { to: "/notifications/prefs", label: "Notifications", icon: "bell" };
+
     let navItems = commonNav;
     if (user?.role === "STUDENT") navItems = studentNav;
     else if (user?.role === "TUTOR") navItems = tutorNav;
     else if (user?.role === "PARENT") navItems = parentNav;
     else if (user?.role === "ADMIN") navItems = adminNav;
 
+    const allNavItems = [...navItems, inboxNavItem];
+
     const sidebar = (
       <nav className="flex flex-col gap-1">
-        {navItems.map((item) => (
+        {allNavItems.map((item) => (
           <Link
             key={item.to}
             to={item.to}
@@ -68,7 +79,12 @@ export const DashboardLayout = forwardRef<HTMLDivElement, DashboardLayoutProps>(
                 : "text-text-muted hover:text-text hover:bg-surface-2"
             )}
           >
-            {item.label}
+            <span className="flex-1">{item.label}</span>
+            {item.to === "/notifications/prefs" && unreadCount > 0 && (
+              <span className="ml-auto inline-flex items-center justify-center min-w-[1.25rem] h-5 px-1 rounded-full bg-danger text-white text-caption font-bold">
+                {unreadCount > 99 ? "99+" : unreadCount}
+              </span>
+            )}
           </Link>
         ))}
       </nav>

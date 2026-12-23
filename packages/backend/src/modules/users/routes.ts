@@ -12,6 +12,9 @@ import { generateTotpSecret, generateTotpUri, verifyTotpCode } from "../../lib/t
 import { rateLimit } from "../../lib/rateLimit";
 import { sessionAuth, requireRoles, type AuthedRequest } from "../../middleware/auth";
 import { logAudit } from "../../lib/audit";
+import { sendVerificationEmail, sendPasswordResetEmail } from "../../lib/email";
+import { redisSet, redisGet, redisDel } from "../../lib/redis";
+import { env } from "../../config/env";
 
 export const usersRouter: Router = Router();
 
@@ -112,7 +115,14 @@ usersRouter.post("/auth/login", rateLimit({ max: 100, windowMs: 5 * 60 * 1000 })
     if (user.is_totp_enabled) {
       const sessionId = `tfa_${randomUUID()}`;
       const expiresAt = Date.now() + 5 * 60 * 1000;
-      pendingTfaSessions.set(sessionId, { userId: user.id, expiresAt });
+      const stored = await redisSet(
+        `tfa:session:${sessionId}`,
+        JSON.stringify({ userId: user.id, expiresAt }),
+        300,
+      );
+      if (!stored) {
+        pendingTfaSessions.set(sessionId, { userId: user.id, expiresAt });
+      }
       return res.status(202).json({
         userId: user.id,
         tfaRequired: true,
@@ -132,17 +142,32 @@ usersRouter.post("/auth/verify-2fa", async (req: Request, res: Response, next: N
   try {
     const parsed = z.object({ sessionId: z.string().min(1), code: z.string().min(1).max(10) }).safeParse(req.body);
     if (!parsed.success) return next(badRequest("Invalid request body"));
-    const session = pendingTfaSessions.get(parsed.data.sessionId);
+    const { sessionId } = parsed.data;
+    const redisKey = `tfa:session:${sessionId}`;
+    let session: PendingTfaSession | undefined;
+    const redisVal = await redisGet(redisKey);
+    if (redisVal) {
+      try {
+        session = JSON.parse(redisVal) as PendingTfaSession;
+      } catch {
+        session = undefined;
+      }
+    }
+    if (!session) {
+      session = pendingTfaSessions.get(sessionId);
+    }
     if (!session) throw unauthorized("Verification session expired or not found");
     if (session.expiresAt < Date.now()) {
-      pendingTfaSessions.delete(parsed.data.sessionId);
+      await redisDel(redisKey);
+      pendingTfaSessions.delete(sessionId);
       throw unauthorized("Verification session expired");
     }
     const user = await prisma.users.findUnique({ where: { id: session.userId } });
     if (!user || !user.totp_secret) throw unauthorized();
     const ok = verifyTotpCode(parsed.data.code, user.totp_secret);
     if (!ok) throw unauthorized("Invalid verification code");
-    pendingTfaSessions.delete(parsed.data.sessionId);
+    await redisDel(redisKey);
+    pendingTfaSessions.delete(sessionId);
     const accessToken = issueTokens(user, res);
     res.json({ user: serializeUser(user), accessToken });
   } catch (err) {
@@ -249,8 +274,10 @@ usersRouter.post("/auth/verify-email", sessionAuth, async (req: AuthedRequest, r
     await prisma.email_verification_tokens.create({
       data: { user_id: userId, token_hash: record.tokenHash, expires_at: record.expiresAt },
     });
-    // Production: send `token` via Resend. In dev we log it so the flow is testable.
-    logger.info({ userId, token }, "email verification token issued (dev: deliver via Resend in prod)");
+    const rawToken = token;
+    const verifyUrl = `${env.APP_URL}/verify-email?token=${rawToken}`;
+    await sendVerificationEmail(user.email, verifyUrl);
+    logger.info({ userId }, "email verification token issued");
     res.json({ message: "Verification email sent" });
   } catch (err) {
     next(err);
@@ -290,7 +317,10 @@ usersRouter.post("/auth/password-reset/request", rateLimit({ max: 5, windowMs: 1
       await prisma.password_reset_tokens.create({
         data: { user_id: user.id, token_hash: record.tokenHash, expires_at: record.expiresAt },
       });
-      logger.info({ userId: user.id, token }, "password reset token issued (dev: deliver via Resend in prod)");
+      const rawToken = token;
+      const resetUrl = `${env.APP_URL}/reset-password?token=${rawToken}`;
+      await sendPasswordResetEmail(user.email, resetUrl);
+      logger.info({ userId: user.id }, "password reset token issued");
     }
     res.json({ message: "If the email exists, a reset link has been sent" });
   } catch (err) {

@@ -1,6 +1,8 @@
 import { Queue } from "bullmq";
 import { logger } from "./logger";
 import { env } from "../config/env";
+import { prisma } from "../db/prisma";
+import { scheduleWeeklyReport } from "../jobs/progressReports";
 
 const redisConnection = {
   url: env.REDIS_URL,
@@ -58,4 +60,16 @@ export async function stopQueues(): Promise<void> {
 
 export async function closeAll(): Promise<void> {
   await Promise.all(workerNames.map((name) => queues[name].close()));
+}
+
+export async function startScheduler(): Promise<void> {
+  try {
+    const users = await prisma.users.findMany({ where: { email_verified: true } });
+    for (const user of users) {
+      await scheduleWeeklyReport(user.id);
+    }
+    logger.info({ count: users.length }, "scheduler: weekly reports scheduled");
+  } catch (err) {
+    logger.warn({ err }, "scheduler: failed to schedule weekly reports");
+  }
 }

@@ -10,6 +10,7 @@ import { LoginPage, TwoFactorPage, RegisterPage, ForgotPasswordPage, ResetPasswo
 import { DashboardRouter } from "./pages/dashboard/index.tsx";
 import { CoursePlayerPage } from "./pages/courses";
 import { LiveClassPage } from "./pages/live";
+import { NotificationPrefsPage } from "./pages/notifications";
 import type { Role } from "@al/shared";
 
 // Create a client
@@ -118,6 +119,7 @@ function AppContent() {
             <Route path="/courses/:id" element={<CoursePlayerPage />} />
             <Route path="/courses/:courseId/lessons/:lessonId" element={<CoursePlayerPage />} />
             <Route path="/live/:sessionId" element={<LiveClassPage />} />
+            <Route path="/notifications/prefs" element={<NotificationPrefsPage />} />
           </Route>
 
           {/* Admin-only routes */}

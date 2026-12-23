@@ -32,6 +32,9 @@ export interface ParsedEnv {
   JITSI_DOMAIN: string | undefined;
   JITSI_APP_ID: string | undefined;
   JITSI_SECRET: string | undefined;
+  RESEND_API_KEY: string | undefined;
+  APP_URL: string;
+  CRON_WEBHOOK_SECRET: string;
 }
 
 const required = (input: Record<string, string | undefined>, name: string): string => {
@@ -80,6 +83,9 @@ export function parseEnv(input: Record<string, string | undefined>): ParsedEnv {
     JITSI_DOMAIN: input.JITSI_DOMAIN,
     JITSI_APP_ID: input.JITSI_APP_ID,
     JITSI_SECRET: input.JITSI_SECRET,
+    RESEND_API_KEY: input.RESEND_API_KEY,
+    APP_URL: input.APP_URL ?? "http://localhost:5173",
+    CRON_WEBHOOK_SECRET: input.CRON_WEBHOOK_SECRET ?? "dev-cron-secret",
   };
 }
 
