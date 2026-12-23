@@ -689,7 +689,7 @@ export function AdminDashboard() {
                             {inv.paidAt ? new Date(inv.paidAt).toLocaleString() : "—"}
                           </td>
                           <td className="py-2">
-                            {inv.status !== "REFUNDED" && (
+                            {inv.status === "PAID" && (
                               <Button
                                 size="sm"
                                 variant="outline"

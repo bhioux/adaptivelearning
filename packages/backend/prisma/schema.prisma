@@ -276,6 +276,7 @@ model social_feed_prefs {
 model invoices {
   id          String    @id @default(uuid())
   customer_id String    @map("customer_id")
+  course_id   String?   @map("course_id")
   amount      Float
   currency    String    @default("USD")
   status      String    @default("PENDING")

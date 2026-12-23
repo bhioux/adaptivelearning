@@ -82,7 +82,7 @@ export async function startScheduler(): Promise<void> {
   try {
     await queues.payouts.add("payout-run", {}, {
       jobId: "payout-run-recurring",
-      repeat: { pattern: "0 6 * * 1" },
+      repeat: { pattern: "0 6 * * 1", tz: "UTC" },
       attempts: 3,
       backoff: { type: "exponential", delay: 5000 },
     });

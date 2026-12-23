@@ -41,6 +41,10 @@ vi.mock("../src/db/prisma", () => ({
       findUnique: vi.fn(),
       findMany: vi.fn(),
     },
+    class_enrollments: {
+      findFirst: vi.fn(),
+      findMany: vi.fn(),
+    },
     notifications: {
       create: vi.fn(),
     },
@@ -182,6 +186,7 @@ describe("GET /export/grades/:studentId — xAPI-style statements", () => {
       makeSubmission(),
       makeSubmission({ id: "sub-2", lesson_id: "lesson-2", score: null, submitted_at: null, student: { email: "student@test.com" } }),
     ] as never);
+    vi.mocked(prisma.class_enrollments.findFirst).mockResolvedValue({ id: "enr-1", class_id: "class-1", user_id: "student-1" } as never);
 
     const handler = findRouteHandler(mod.interopRouter, "/export/grades/:studentId", "get");
 
@@ -236,6 +241,38 @@ describe("GET /export/grades/:studentId — xAPI-style statements", () => {
     expect(prisma.submissions.findMany).not.toHaveBeenCalled();
     expect(res.json).not.toHaveBeenCalled();
   });
+
+  it("returns a 403 AppError via next when a TUTOR has no teaching relation to the student", async () => {
+    const mod = await import("../src/modules/interop/routes");
+    const { prisma } = await import("../src/db/prisma");
+
+    vi.mocked(prisma.class_enrollments.findFirst).mockResolvedValue(null as never);
+
+    const handler = findRouteHandler(mod.interopRouter, "/export/grades/:studentId", "get");
+
+    const req = {
+      params: { studentId: "student-9" },
+      user: { id: "tutor-1", role: "TUTOR", email: "tutor@test.com" },
+    };
+    const res = makeRes();
+    let caughtError: unknown = null;
+    const next = vi.fn((err?: unknown) => { caughtError = err; });
+
+    await handler(req, res, next);
+
+    expect(prisma.class_enrollments.findFirst).toHaveBeenCalledWith(
+      expect.objectContaining({
+        where: expect.objectContaining({
+          user_id: "student-9",
+          class: { class_arms: { some: { assigned_tutor_id: "tutor-1" } } },
+        }),
+      }),
+    );
+    expect(next).toHaveBeenCalled();
+    expect((caughtError as { statusCode?: number })?.statusCode).toBe(403);
+    expect(prisma.submissions.findMany).not.toHaveBeenCalled();
+    expect(res.json).not.toHaveBeenCalled();
+  });
 });
 
 // ---------------------------------------------------------------------------
@@ -254,6 +291,7 @@ describe("GET /export/scorm/:studentId — SCORM record rows", () => {
     vi.mocked(prisma.lesson_progress.findMany).mockResolvedValue([
       { id: "prog-1", user_id: "student-1", lesson_id: "lesson-1", completed_at: new Date(), seconds_spent: 60 },
     ] as never);
+    vi.mocked(prisma.class_enrollments.findFirst).mockResolvedValue({ id: "enr-1", class_id: "class-1", user_id: "student-1" } as never);
 
     const handler = findRouteHandler(mod.interopRouter, "/export/scorm/:studentId", "get");
 
@@ -293,6 +331,31 @@ describe("GET /export/scorm/:studentId — SCORM record rows", () => {
 
     expect(next).toHaveBeenCalled();
     expect((caughtError as { statusCode?: number })?.statusCode).toBe(403);
+    expect(res.json).not.toHaveBeenCalled();
+  });
+
+  it("returns a 403 AppError via next when a TUTOR has no teaching relation to the student", async () => {
+    const mod = await import("../src/modules/interop/routes");
+    const { prisma } = await import("../src/db/prisma");
+
+    vi.mocked(prisma.class_enrollments.findFirst).mockResolvedValue(null as never);
+
+    const handler = findRouteHandler(mod.interopRouter, "/export/scorm/:studentId", "get");
+
+    const req = {
+      params: { studentId: "student-9" },
+      user: { id: "tutor-1", role: "TUTOR", email: "tutor@test.com" },
+    };
+    const res = makeRes();
+    let caughtError: unknown = null;
+    const next = vi.fn((err?: unknown) => { caughtError = err; });
+
+    await handler(req, res, next);
+
+    expect(next).toHaveBeenCalled();
+    expect((caughtError as { statusCode?: number })?.statusCode).toBe(403);
+    expect(prisma.submissions.findMany).not.toHaveBeenCalled();
+    expect(prisma.lesson_progress.findMany).not.toHaveBeenCalled();
     expect(res.json).not.toHaveBeenCalled();
   });
 });

@@ -28,9 +28,15 @@ export interface RefundParams {
   amount?: number;
 }
 
-export interface RefundResult {
-  refunded: boolean;
-}
+/**
+ * Refund call outcome. Distinguishes unconfigured degradation (local-only
+ * marking is acceptable in dev) from provider failure and from a provider
+ * response that never explicitly confirms the refund.
+ */
+export type RefundOutcome =
+  | { outcome: "unconfigured" }
+  | { outcome: "confirmed"; refunded: boolean }
+  | { outcome: "failed" };
 
 export function isBachsConfigured(): boolean {
   return Boolean(env.BACHS_SECRET_KEY);
@@ -96,10 +102,10 @@ export async function createHostedCheckout(params: HostedCheckoutParams): Promis
   }
 }
 
-export async function refundPayment(params: RefundParams): Promise<RefundResult | null> {
+export async function refundPayment(params: RefundParams): Promise<RefundOutcome> {
   if (!env.BACHS_SECRET_KEY) {
     logger.warn("bachs: BACHS_SECRET_KEY absent — refund skipped");
-    return null;
+    return { outcome: "unconfigured" };
   }
   try {
     const response = await fetch(`${env.BACHS_API_BASE}/refunds`, {
@@ -116,19 +122,28 @@ export async function refundPayment(params: RefundParams): Promise<RefundResult 
     });
     if (!response.ok) {
       logger.warn({ status: response.status }, "bachs: refund request failed");
-      return null;
+      return { outcome: "failed" };
     }
     const payload: unknown = await response.json().catch(() => null);
     logger.debug({ payload }, "bachs: refund response payload");
-    const refunded =
-      readString(payload, ["status"])?.toLowerCase().includes("refund") ||
+    // Derive the refunded flag from an explicit provider signal only: either a
+    // boolean refunded field or a status that names a refund/success state.
+    const status =
       (payload && typeof payload === "object"
-        ? (payload as Record<string, unknown>).refunded !== false
-        : true);
-    return { refunded: Boolean(refunded) };
+        ? readString(payload, ["status"])
+        : null) ?? readString(nestedData(payload), ["status"]);
+    const refundedFlag =
+      payload && typeof payload === "object"
+        ? (payload as Record<string, unknown>).refunded
+        : undefined;
+    const statusText = (status ?? "").toLowerCase();
+    const refunded =
+      refundedFlag === true ||
+      (typeof statusText === "string" && statusText.length > 0 && /refund|succeed|succeeded|complete/.test(statusText));
+    return { outcome: "confirmed", refunded };
   } catch (err) {
     logger.warn({ err }, "bachs: refund request threw");
-    return null;
+    return { outcome: "failed" };
   }
 }
 
@@ -138,12 +153,29 @@ export function verifyWebhookSignature(rawBody: string | Buffer, signature?: str
   const body = typeof rawBody === "string" ? rawBody : Buffer.from(rawBody).toString("utf8");
   const expected = createHmac("sha256", secret).update(body).digest("hex");
   const expectedBuf = Buffer.from(expected, "hex");
-  let sigBuf: Buffer;
-  try {
-    sigBuf = Buffer.from(signature, "hex");
-  } catch {
-    return false;
+  // Providers commonly prefix signatures with a scheme (sha256=…, v1=…) or send
+  // comma-separated scheme lists; strip any prefix before comparing digests.
+  const candidates = new Set<string>();
+  for (const part of signature.split(",")) {
+    const segment = part.trim();
+    if (!segment) continue;
+    candidates.add(segment);
+    const eq = segment.indexOf("=");
+    if (eq > 0) candidates.add(segment.slice(eq + 1).trim());
   }
-  if (expectedBuf.length !== sigBuf.length) return false;
-  return timingSafeEqual(expectedBuf, sigBuf);
+  for (const candidate of candidates) {
+    if (/^[0-9a-fA-F]{64}$/.test(candidate)) {
+      const sigBuf = Buffer.from(candidate, "hex");
+      if (timingSafeEqual(expectedBuf, sigBuf)) return true;
+    } else if (/^[+/=A-Za-z0-9]{40,}$/.test(candidate)) {
+      // base64-encoded digest fallback
+      try {
+        const sigBuf = Buffer.from(candidate, "base64");
+        if (sigBuf.length === expectedBuf.length && timingSafeEqual(expectedBuf, sigBuf)) return true;
+      } catch {
+        // not base64 — ignore
+      }
+    }
+  }
+  return false;
 }

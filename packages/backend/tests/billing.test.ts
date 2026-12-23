@@ -7,8 +7,10 @@ beforeEach(() => {
   vi.stubEnv("JWT_ACCESS_SECRET", "test-access-secret");
   vi.stubEnv("JWT_REFRESH_SECRET", "test-refresh-secret");
   vi.stubEnv("NODE_ENV", "test");
+  vi.stubEnv("BACHS_SECRET_KEY", "");
   vi.stubEnv("BACHS_WEBHOOK_SECRET", "bachs-wh-secret");
   vi.clearAllMocks();
+  vi.unstubAllGlobals();
   vi.resetModules();
 });
 
@@ -40,6 +42,10 @@ vi.mock("../src/db/prisma", () => ({
     },
     users: {
       findUnique: vi.fn(),
+      findMany: vi.fn(),
+    },
+    parent_student_map: {
+      findFirst: vi.fn(),
       findMany: vi.fn(),
     },
     notifications: {
@@ -77,6 +83,7 @@ function makeInvoice(overrides: Record<string, unknown> = {}) {
   return {
     id: "inv-1",
     customer_id: "student-1",
+    course_id: "course-1",
     amount: 30,
     currency: "USD",
     status: "PENDING",
@@ -162,6 +169,11 @@ describe("POST /billing/checkout — Bachs unconfigured", () => {
     expect(prisma.invoices.create).toHaveBeenCalledWith(
       expect.objectContaining({
         data: expect.objectContaining({ customer_id: "student-1", status: "PENDING", amount: 30 }),
+      }),
+    );
+    expect(prisma.invoices.create).toHaveBeenCalledWith(
+      expect.objectContaining({
+        data: expect.objectContaining({ course_id: "course-1" }),
       }),
     );
     expect(prisma.invoices.update).not.toHaveBeenCalled();
@@ -282,7 +294,7 @@ describe("POST /billing/refunds — ADMIN refund", () => {
   it("marks the invoice REFUNDED and writes an audit log when Bachs is unconfigured", async () => {
     const { routes, prisma } = await loadBillingModules();
 
-    vi.mocked(prisma.invoices.findUnique).mockResolvedValue(makeInvoice() as never);
+    vi.mocked(prisma.invoices.findUnique).mockResolvedValue(makeInvoice({ status: "PAID" }) as never);
     vi.mocked(prisma.invoices.update).mockResolvedValue(makeInvoice({ status: "REFUNDED" }) as never);
     vi.mocked(prisma.users.findUnique).mockResolvedValue({ id: "admin-1", email: "admin@test.com", role: "ADMIN" } as never);
     vi.mocked(prisma.audit_logs.create).mockResolvedValue({} as never);
@@ -611,5 +623,483 @@ describe("PATCH /billing/work-logs/:id/verify — admin verification", () => {
     expect(next).toHaveBeenCalled();
     expect((caughtError as { statusCode?: number })?.statusCode).toBe(404);
     expect(prisma.tutor_work_logs.update).not.toHaveBeenCalled();
+  });
+});
+
+// ---------------------------------------------------------------------------
+// POST /billing/checkout — configured Bachs success path
+// ---------------------------------------------------------------------------
+
+describe("POST /billing/checkout — Bachs configured", () => {
+  it("persists checkout_id and echoes the hosted checkout URL on provider success", async () => {
+    vi.stubEnv("BACHS_SECRET_KEY", "bachs-secret");
+    vi.resetModules();
+
+    const fetchMock = vi.fn().mockResolvedValue({
+      ok: true,
+      status: 201,
+      json: async () => ({ id: "co-9", url: "https://pay.bachs.io/co-9" }),
+    });
+    vi.stubGlobal("fetch", fetchMock);
+
+    const { routes, prisma } = await loadBillingModules();
+
+    vi.mocked(prisma.invoices.create).mockResolvedValue(makeInvoice() as never);
+    vi.mocked(prisma.invoices.update).mockResolvedValue(makeInvoice({ checkout_id: "co-9" }) as never);
+
+    const handler = findRouteHandler(routes.billingRouter, "/billing/checkout", "post");
+
+    const req = {
+      body: { courseId: "course-1", amount: 30, currency: "USD" },
+      user: { id: "student-1", role: "STUDENT", email: "student@test.com" },
+      ip: "127.0.0.1",
+    };
+    const res = makeRes();
+    const next = vi.fn();
+
+    await handler(req, res, next);
+
+    expect(fetchMock).toHaveBeenCalledWith(
+      expect.stringContaining("/checkouts"),
+      expect.objectContaining({ method: "POST" }),
+    );
+    expect(prisma.invoices.update).toHaveBeenCalledWith(
+      expect.objectContaining({
+        where: { id: "inv-1" },
+        data: { checkout_id: "co-9" },
+      }),
+    );
+    expect(res.status).toHaveBeenCalledWith(201);
+    const payload = vi.mocked(res.json).mock.calls[0][0] as { checkoutUrl: string | null };
+    expect(payload.checkoutUrl).toBe("https://pay.bachs.io/co-9");
+    expect(next).not.toHaveBeenCalled();
+  });
+});
+
+// ---------------------------------------------------------------------------
+// Webhook idempotency — replay and REFUNDED-overwrite guards
+// ---------------------------------------------------------------------------
+
+describe("POST /billing/webhooks/bachs — replay and refund-overwrite guards", () => {
+  it("treats a replayed paid event for an already-PAID invoice as a matched no-op", async () => {
+    const { routes, prisma, email, notifyModule } = await loadBillingModules();
+
+    vi.mocked(prisma.invoices.findUnique).mockResolvedValue(makeInvoice({ status: "PAID", paid_at: new Date() }) as never);
+
+    const handler = findRouteHandler(routes.bachsWebhookRouter, "/billing/webhooks/bachs", "post");
+
+    const rawBody = Buffer.from(JSON.stringify({ type: "payment.confirmed", reference: "inv-1" }));
+    const signature = createHmac("sha256", "bachs-wh-secret").update(rawBody.toString("utf8")).digest("hex");
+
+    const req = { headers: { "bachs-signature": signature }, body: rawBody };
+    const res = makeRes();
+    const next = vi.fn();
+
+    await handler(req, res, next);
+
+    expect(prisma.invoices.update).not.toHaveBeenCalled();
+    expect(prisma.users.findUnique).not.toHaveBeenCalled();
+    expect(email.sendPaymentReceiptEmail).not.toHaveBeenCalled();
+    expect(notifyModule.notify).not.toHaveBeenCalled();
+    const payload = vi.mocked(res.json).mock.calls[0][0] as { matched: boolean; invoice?: { status: string } };
+    expect(payload.matched).toBe(true);
+    expect(payload.invoice?.status).toBe("PAID");
+    expect(next).not.toHaveBeenCalled();
+  });
+
+  it("never flips a REFUNDED invoice back to PAID on a retried confirmation", async () => {
+    const { routes, prisma, email, notifyModule } = await loadBillingModules();
+
+    vi.mocked(prisma.invoices.findUnique).mockResolvedValue(makeInvoice({ status: "REFUNDED", paid_at: new Date() }) as never);
+
+    const handler = findRouteHandler(routes.bachsWebhookRouter, "/billing/webhooks/bachs", "post");
+
+    const rawBody = Buffer.from(JSON.stringify({ type: "payment.confirmed", reference: "inv-1" }));
+    const signature = createHmac("sha256", "bachs-wh-secret").update(rawBody.toString("utf8")).digest("hex");
+
+    const req = { headers: { "x-bachs-signature": signature }, body: rawBody };
+    const res = makeRes();
+    const next = vi.fn();
+
+    await handler(req, res, next);
+
+    expect(prisma.invoices.update).not.toHaveBeenCalled();
+    expect(email.sendPaymentReceiptEmail).not.toHaveBeenCalled();
+    expect(notifyModule.notify).not.toHaveBeenCalled();
+    const payload = vi.mocked(res.json).mock.calls[0][0] as { matched: boolean; invoice?: { status: string } };
+    expect(payload.matched).toBe(true);
+    expect(payload.invoice?.status).toBe("REFUNDED");
+    expect(next).not.toHaveBeenCalled();
+  });
+});
+
+// ---------------------------------------------------------------------------
+// POST /billing/refunds — status guards and provider-confirmed refunds
+// ---------------------------------------------------------------------------
+
+describe("POST /billing/refunds — guards and provider outcomes", () => {
+  it("rejects a PENDING invoice with a 400 AppError and never calls the provider", async () => {
+    vi.stubEnv("BACHS_SECRET_KEY", "bachs-secret");
+    vi.resetModules();
+
+    const fetchMock = vi.fn();
+    vi.stubGlobal("fetch", fetchMock);
+
+    const { routes, prisma } = await loadBillingModules();
+
+    vi.mocked(prisma.invoices.findUnique).mockResolvedValue(makeInvoice({ status: "PENDING" }) as never);
+
+    const handler = findRouteHandler(routes.billingRouter, "/billing/refunds", "post");
+
+    const req = {
+      body: { invoiceId: "inv-1" },
+      user: { id: "admin-1", role: "ADMIN", email: "admin@test.com" },
+      ip: "127.0.0.1",
+    };
+    const res = makeRes();
+    let caughtError: unknown = null;
+    const next = vi.fn((err?: unknown) => { caughtError = err; });
+
+    await handler(req, res, next);
+
+    expect(next).toHaveBeenCalled();
+    expect((caughtError as { statusCode?: number })?.statusCode).toBe(400);
+    expect(fetchMock).not.toHaveBeenCalled();
+    expect(prisma.invoices.update).not.toHaveBeenCalled();
+    expect(prisma.audit_logs.create).not.toHaveBeenCalled();
+  });
+
+  it("short-circuits an already-REFUNDED invoice without provider call, update or audit", async () => {
+    vi.stubEnv("BACHS_SECRET_KEY", "bachs-secret");
+    vi.resetModules();
+
+    const fetchMock = vi.fn();
+    vi.stubGlobal("fetch", fetchMock);
+
+    const { routes, prisma } = await loadBillingModules();
+
+    vi.mocked(prisma.invoices.findUnique).mockResolvedValue(makeInvoice({ status: "REFUNDED" }) as never);
+
+    const handler = findRouteHandler(routes.billingRouter, "/billing/refunds", "post");
+
+    const req = {
+      body: { invoiceId: "inv-1" },
+      user: { id: "admin-1", role: "ADMIN", email: "admin@test.com" },
+      ip: "127.0.0.1",
+    };
+    const res = makeRes();
+    const next = vi.fn();
+
+    await handler(req, res, next);
+
+    expect(fetchMock).not.toHaveBeenCalled();
+    expect(prisma.invoices.update).not.toHaveBeenCalled();
+    expect(prisma.audit_logs.create).not.toHaveBeenCalled();
+    const payload = vi.mocked(res.json).mock.calls[0][0] as { invoice: { status: string }; note?: string };
+    expect(payload.invoice.status).toBe("REFUNDED");
+    expect(payload.note).toContain("already refunded");
+    expect(next).not.toHaveBeenCalled();
+  });
+
+  it("refuses to mark REFUNDED when the configured Bachs refund call fails (502 AppError)", async () => {
+    vi.stubEnv("BACHS_SECRET_KEY", "bachs-secret");
+    vi.resetModules();
+
+    vi.stubGlobal("fetch", vi.fn().mockResolvedValue({ ok: false, status: 500, json: async () => ({}) }));
+
+    const { routes, prisma } = await loadBillingModules();
+
+    vi.mocked(prisma.invoices.findUnique).mockResolvedValue(makeInvoice({ status: "PAID" }) as never);
+
+    const handler = findRouteHandler(routes.billingRouter, "/billing/refunds", "post");
+
+    const req = {
+      body: { invoiceId: "inv-1" },
+      user: { id: "admin-1", role: "ADMIN", email: "admin@test.com" },
+      ip: "127.0.0.1",
+    };
+    const res = makeRes();
+    let caughtError: unknown = null;
+    const next = vi.fn((err?: unknown) => { caughtError = err; });
+
+    await handler(req, res, next);
+
+    expect(next).toHaveBeenCalled();
+    expect((caughtError as { statusCode?: number })?.statusCode).toBe(502);
+    expect(prisma.invoices.update).not.toHaveBeenCalled();
+    expect(prisma.audit_logs.create).not.toHaveBeenCalled();
+  });
+
+  it("refuses to mark REFUNDED when Bachs responds 2xx without an explicit refund signal (422 AppError)", async () => {
+    vi.stubEnv("BACHS_SECRET_KEY", "bachs-secret");
+    vi.resetModules();
+
+    vi.stubGlobal("fetch", vi.fn().mockResolvedValue({ ok: true, status: 200, json: async () => ({}) }));
+
+    const { routes, prisma } = await loadBillingModules();
+
+    vi.mocked(prisma.invoices.findUnique).mockResolvedValue(makeInvoice({ status: "PAID" }) as never);
+
+    const handler = findRouteHandler(routes.billingRouter, "/billing/refunds", "post");
+
+    const req = {
+      body: { invoiceId: "inv-1" },
+      user: { id: "admin-1", role: "ADMIN", email: "admin@test.com" },
+      ip: "127.0.0.1",
+    };
+    const res = makeRes();
+    let caughtError: unknown = null;
+    const next = vi.fn((err?: unknown) => { caughtError = err; });
+
+    await handler(req, res, next);
+
+    expect(next).toHaveBeenCalled();
+    expect((caughtError as { statusCode?: number })?.statusCode).toBe(422);
+    expect(prisma.invoices.update).not.toHaveBeenCalled();
+  });
+
+  it("marks REFUNDED only after Bachs explicitly confirms the refund", async () => {
+    vi.stubEnv("BACHS_SECRET_KEY", "bachs-secret");
+    vi.resetModules();
+
+    vi.stubGlobal("fetch", vi.fn().mockResolvedValue({ ok: true, status: 200, json: async () => ({ refunded: true }) }));
+
+    const { routes, prisma } = await loadBillingModules();
+
+    vi.mocked(prisma.invoices.findUnique).mockResolvedValue(makeInvoice({ status: "PAID" }) as never);
+    vi.mocked(prisma.invoices.update).mockResolvedValue(makeInvoice({ status: "REFUNDED" }) as never);
+    vi.mocked(prisma.users.findUnique).mockResolvedValue({ id: "admin-1", email: "admin@test.com", role: "ADMIN" } as never);
+    vi.mocked(prisma.audit_logs.create).mockResolvedValue({} as never);
+
+    const handler = findRouteHandler(routes.billingRouter, "/billing/refunds", "post");
+
+    const req = {
+      body: { invoiceId: "inv-1" },
+      user: { id: "admin-1", role: "ADMIN", email: "admin@test.com" },
+      ip: "127.0.0.1",
+    };
+    const res = makeRes();
+    const next = vi.fn();
+
+    await handler(req, res, next);
+
+    expect(prisma.invoices.update).toHaveBeenCalledWith(
+      expect.objectContaining({
+        where: { id: "inv-1" },
+        data: expect.objectContaining({ status: "REFUNDED" }),
+      }),
+    );
+    const payload = vi.mocked(res.json).mock.calls[0][0] as { invoice: { status: string } };
+    expect(payload.invoice.status).toBe("REFUNDED");
+    expect(next).not.toHaveBeenCalled();
+  });
+});
+
+// ---------------------------------------------------------------------------
+// List scoping — non-admin callers only see their own rows
+// ---------------------------------------------------------------------------
+
+describe("GET /billing/invoices — caller scoping", () => {
+  it("scopes the list to the caller's customer_id for a STUDENT", async () => {
+    const { routes, prisma } = await loadBillingModules();
+
+    vi.mocked(prisma.invoices.findMany).mockResolvedValue([] as never);
+
+    const handler = findRouteHandler(routes.billingRouter, "/billing/invoices", "get");
+
+    const req = { user: { id: "student-1", role: "STUDENT", email: "student@test.com" } };
+    const res = makeRes();
+    const next = vi.fn();
+
+    await handler(req, res, next);
+
+    expect(prisma.invoices.findMany).toHaveBeenCalledWith(
+      expect.objectContaining({ where: { customer_id: "student-1" }, take: 100 }),
+    );
+    expect(next).not.toHaveBeenCalled();
+  });
+
+  it("returns the unscoped latest 100 rows for an ADMIN", async () => {
+    const { routes, prisma } = await loadBillingModules();
+
+    vi.mocked(prisma.invoices.findMany).mockResolvedValue([makeInvoice()] as never);
+
+    const handler = findRouteHandler(routes.billingRouter, "/billing/invoices", "get");
+
+    const req = { user: { id: "admin-1", role: "ADMIN", email: "admin@test.com" } };
+    const res = makeRes();
+    const next = vi.fn();
+
+    await handler(req, res, next);
+
+    const findArgs = vi.mocked(prisma.invoices.findMany).mock.calls[0][0] as { where?: unknown };
+    expect(findArgs.where).toEqual({});
+    const payload = vi.mocked(res.json).mock.calls[0][0] as { invoices: Array<{ courseId: string | null }> };
+    expect(payload.invoices[0].courseId).toBe("course-1");
+    expect(next).not.toHaveBeenCalled();
+  });
+});
+
+describe("GET /billing/payouts — caller scoping", () => {
+  it("scopes the list to the caller's tutor_id for a TUTOR", async () => {
+    const { routes, prisma } = await loadBillingModules();
+
+    vi.mocked(prisma.payouts.findMany).mockResolvedValue([] as never);
+
+    const handler = findRouteHandler(routes.billingRouter, "/billing/payouts", "get");
+
+    const req = { user: { id: "tutor-1", role: "TUTOR", email: "tutor@test.com" } };
+    const res = makeRes();
+    const next = vi.fn();
+
+    await handler(req, res, next);
+
+    expect(prisma.payouts.findMany).toHaveBeenCalledWith(
+      expect.objectContaining({ where: { tutor_id: "tutor-1" }, take: 100 }),
+    );
+    expect(next).not.toHaveBeenCalled();
+  });
+
+  it("returns the unscoped latest 100 rows for an ADMIN", async () => {
+    const { routes, prisma } = await loadBillingModules();
+
+    vi.mocked(prisma.payouts.findMany).mockResolvedValue([makePayout()] as never);
+
+    const handler = findRouteHandler(routes.billingRouter, "/billing/payouts", "get");
+
+    const req = { user: { id: "admin-1", role: "ADMIN", email: "admin@test.com" } };
+    const res = makeRes();
+    const next = vi.fn();
+
+    await handler(req, res, next);
+
+    const findArgs = vi.mocked(prisma.payouts.findMany).mock.calls[0][0] as { where?: unknown };
+    expect(findArgs.where).toEqual({});
+    expect(next).not.toHaveBeenCalled();
+  });
+});
+
+describe("GET /billing/tutor-stats/:tutorId — caller scoping", () => {
+  it("returns 403 via next when a TUTOR requests another tutor's stats", async () => {
+    const { routes, prisma } = await loadBillingModules();
+
+    const handler = findRouteHandler(routes.billingRouter, "/billing/tutor-stats/:tutorId", "get");
+
+    const req = {
+      params: { tutorId: "tutor-2" },
+      user: { id: "tutor-1", role: "TUTOR", email: "tutor@test.com" },
+    };
+    const res = makeRes();
+    let caughtError: unknown = null;
+    const next = vi.fn((err?: unknown) => { caughtError = err; });
+
+    await handler(req, res, next);
+
+    expect(next).toHaveBeenCalled();
+    expect((caughtError as { statusCode?: number })?.statusCode).toBe(403);
+    expect(prisma.tutor_work_logs.findMany).not.toHaveBeenCalled();
+  });
+
+  it("aggregates the tutor's own work logs with hours, amount and pending payouts", async () => {
+    const { routes, prisma } = await loadBillingModules();
+
+    vi.mocked(prisma.tutor_work_logs.findMany).mockResolvedValue([
+      makeWorkLog(),
+      makeWorkLog({ id: "log-2", verified: true, payout_status: "PROCESSED" }),
+    ] as never);
+
+    const handler = findRouteHandler(routes.billingRouter, "/billing/tutor-stats/:tutorId", "get");
+
+    const req = {
+      params: { tutorId: "tutor-1" },
+      user: { id: "tutor-1", role: "TUTOR", email: "tutor@test.com" },
+    };
+    const res = makeRes();
+    const next = vi.fn();
+
+    await handler(req, res, next);
+
+    expect(prisma.tutor_work_logs.findMany).toHaveBeenCalledWith(
+      expect.objectContaining({ where: { tutor_id: "tutor-1" } }),
+    );
+    const payload = vi.mocked(res.json).mock.calls[0][0] as Record<string, number | string>;
+    expect(payload).toMatchObject({ tutorId: "tutor-1", totalHours: 8, totalAmount: 240, verifiedLogs: 1, pendingPayouts: 1 });
+    expect(next).not.toHaveBeenCalled();
+  });
+});
+
+// ---------------------------------------------------------------------------
+// GET /billing/invoices/:id — parent access via ownership or student link
+// ---------------------------------------------------------------------------
+
+describe("GET /billing/invoices/:id — parent access", () => {
+  it("returns the invoice to a PARENT who owns it as the customer", async () => {
+    const { routes, prisma } = await loadBillingModules();
+
+    vi.mocked(prisma.invoices.findUnique).mockResolvedValue(makeInvoice({ customer_id: "parent-1" }) as never);
+
+    const handler = findRouteHandler(routes.billingRouter, "/billing/invoices/:id", "get");
+
+    const req = {
+      params: { id: "inv-1" },
+      user: { id: "parent-1", role: "PARENT", email: "parent@test.com" },
+    };
+    const res = makeRes();
+    const next = vi.fn();
+
+    await handler(req, res, next);
+
+    const payload = vi.mocked(res.json).mock.calls[0][0] as { invoice: { id: string } };
+    expect(payload.invoice.id).toBe("inv-1");
+    expect(prisma.parent_student_map.findFirst).not.toHaveBeenCalled();
+    expect(next).not.toHaveBeenCalled();
+  });
+
+  it("returns a linked student's invoice to a PARENT", async () => {
+    const { routes, prisma } = await loadBillingModules();
+
+    vi.mocked(prisma.invoices.findUnique).mockResolvedValue(makeInvoice({ customer_id: "student-1" }) as never);
+    vi.mocked(prisma.parent_student_map.findFirst).mockResolvedValue({ parent_id: "parent-1", student_id: "student-1" } as never);
+
+    const handler = findRouteHandler(routes.billingRouter, "/billing/invoices/:id", "get");
+
+    const req = {
+      params: { id: "inv-1" },
+      user: { id: "parent-1", role: "PARENT", email: "parent@test.com" },
+    };
+    const res = makeRes();
+    const next = vi.fn();
+
+    await handler(req, res, next);
+
+    expect(prisma.parent_student_map.findFirst).toHaveBeenCalledWith(
+      expect.objectContaining({ where: { parent_id: "parent-1", student_id: "student-1" } }),
+    );
+    const payload = vi.mocked(res.json).mock.calls[0][0] as { invoice: { id: string } };
+    expect(payload.invoice.id).toBe("inv-1");
+    expect(next).not.toHaveBeenCalled();
+  });
+
+  it("returns 403 via next when a PARENT has neither ownership nor a student link", async () => {
+    const { routes, prisma } = await loadBillingModules();
+
+    vi.mocked(prisma.invoices.findUnique).mockResolvedValue(makeInvoice({ customer_id: "student-1" }) as never);
+    vi.mocked(prisma.parent_student_map.findFirst).mockResolvedValue(null as never);
+
+    const handler = findRouteHandler(routes.billingRouter, "/billing/invoices/:id", "get");
+
+    const req = {
+      params: { id: "inv-1" },
+      user: { id: "parent-9", role: "PARENT", email: "other@test.com" },
+    };
+    const res = makeRes();
+    let caughtError: unknown = null;
+    const next = vi.fn((err?: unknown) => { caughtError = err; });
+
+    await handler(req, res, next);
+
+    expect(next).toHaveBeenCalled();
+    expect((caughtError as { statusCode?: number })?.statusCode).toBe(403);
+    expect(res.json).not.toHaveBeenCalled();
   });
 });

@@ -155,6 +155,7 @@ export interface SocialFeedPrefs {
 export interface Invoice {
   id: string;
   customerId: string;
+  courseId?: string | null;
   amount: number;
   currency: string;
   status: string;

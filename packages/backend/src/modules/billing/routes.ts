@@ -4,7 +4,7 @@ import { env } from "../../config/env";
 import { logger } from "../../lib/logger";
 import { prisma } from "../../db/prisma";
 import { sessionAuth, requireRoles, type AuthedRequest } from "../../middleware/auth";
-import { badRequest, forbidden, notFound } from "../../errors/AppError";
+import { AppError, badRequest, forbidden, notFound, unprocessable } from "../../errors/AppError";
 import { logAudit } from "../../lib/audit";
 import { notify } from "../../lib/notify";
 import { sendPaymentReceiptEmail } from "../../lib/email";
@@ -35,9 +35,10 @@ const serializeWorkLog = (l: { id: string; tutor_id: string; hours_worked: numbe
   createdAt: l.created_at.toISOString(),
 });
 
-const serializeInvoice = (i: { id: string; customer_id: string; amount: number; currency: string; status: string; checkout_id: string | null; created_at: Date; paid_at: Date | null }) => ({
+const serializeInvoice = (i: { id: string; customer_id: string; course_id: string | null; amount: number; currency: string; status: string; checkout_id: string | null; created_at: Date; paid_at: Date | null }) => ({
   id: i.id,
   customerId: i.customer_id,
+  courseId: i.course_id,
   amount: i.amount,
   currency: i.currency,
   status: i.status,
@@ -46,9 +47,11 @@ const serializeInvoice = (i: { id: string; customer_id: string; amount: number; 
   paidAt: i.paid_at ? i.paid_at.toISOString() : null,
 });
 
-billingRouter.get("/billing/invoices", requireRoles("ADMIN", "STUDENT", "TUTOR", "PARENT"), async (_req: AuthedRequest, res: Response, next: NextFunction) => {
+billingRouter.get("/billing/invoices", requireRoles("ADMIN", "STUDENT", "TUTOR", "PARENT"), async (req: AuthedRequest, res: Response, next: NextFunction) => {
   try {
-    const invoices = await prisma.invoices.findMany({ orderBy: { created_at: "desc" }, take: 100 });
+    // Non-admin callers only ever see their own invoices.
+    const where = req.user!.role === "ADMIN" ? {} : { customer_id: req.user!.id };
+    const invoices = await prisma.invoices.findMany({ where, orderBy: { created_at: "desc" }, take: 100 });
     res.json({ invoices: invoices.map(serializeInvoice) });
   } catch (err) {
     next(err);
@@ -59,16 +62,27 @@ billingRouter.get("/billing/invoices/:id", requireRoles("ADMIN", "STUDENT", "TUT
   try {
     const invoice = await prisma.invoices.findUnique({ where: { id: req.params.id } });
     if (!invoice) return next(notFound("Invoice not found"));
-    if (req.user!.role !== "ADMIN" && invoice.customer_id !== req.user!.id) return next(forbidden());
+    if (req.user!.role !== "ADMIN" && invoice.customer_id !== req.user!.id) {
+      // Parents may read invoices of their linked students.
+      if (req.user!.role === "PARENT") {
+        const link = await prisma.parent_student_map.findFirst({
+          where: { parent_id: req.user!.id, student_id: invoice.customer_id },
+        });
+        if (link) return res.json({ invoice: serializeInvoice(invoice) });
+      }
+      return next(forbidden());
+    }
     res.json({ invoice: serializeInvoice(invoice) });
   } catch (err) {
     next(err);
   }
 });
 
-billingRouter.get("/billing/payouts", requireRoles("ADMIN", "TUTOR"), async (_req: AuthedRequest, res: Response, next: NextFunction) => {
+billingRouter.get("/billing/payouts", requireRoles("ADMIN", "TUTOR"), async (req: AuthedRequest, res: Response, next: NextFunction) => {
   try {
-    const payouts = await prisma.payouts.findMany({ orderBy: { created_at: "desc" }, take: 100 });
+    // Non-admin callers only ever see their own payouts.
+    const where = req.user!.role === "ADMIN" ? {} : { tutor_id: req.user!.id };
+    const payouts = await prisma.payouts.findMany({ where, orderBy: { created_at: "desc" }, take: 100 });
     res.json({ payouts: payouts.map(serializePayout) });
   } catch (err) {
     next(err);
@@ -77,6 +91,9 @@ billingRouter.get("/billing/payouts", requireRoles("ADMIN", "TUTOR"), async (_re
 
 billingRouter.get("/billing/tutor-stats/:tutorId", requireRoles("ADMIN", "TUTOR"), async (req: AuthedRequest, res: Response, next: NextFunction) => {
   try {
+    if (req.user!.role === "TUTOR" && req.params.tutorId !== req.user!.id) {
+      return next(forbidden("You can only read your own billing stats"));
+    }
     const logs = await prisma.tutor_work_logs.findMany({ where: { tutor_id: req.params.tutorId } });
     const totalHours = logs.reduce((sum, l) => sum + l.hours_worked, 0);
     const totalAmount = logs.reduce((sum, l) => sum + l.hours_worked * l.rate_per_hour, 0);
@@ -170,7 +187,7 @@ billingRouter.post("/billing/checkout", requireRoles("ADMIN", "STUDENT", "TUTOR"
     }).safeParse(req.body);
     if (!parsed.success) return next(badRequest("Invalid request body", parsed.error.issues));
     const invoice = await prisma.invoices.create({
-      data: { customer_id: req.user!.id, amount: parsed.data.amount, currency: parsed.data.currency.toUpperCase(), status: "PENDING" },
+      data: { customer_id: req.user!.id, course_id: parsed.data.courseId, amount: parsed.data.amount, currency: parsed.data.currency.toUpperCase(), status: "PENDING" },
     });
     if (!isBachsConfigured()) {
       return res.status(201).json({
@@ -207,10 +224,22 @@ billingRouter.post("/billing/refunds", requireRoles("ADMIN"), async (req: Authed
     if (!parsed.success) return next(badRequest("Invalid request body", parsed.error.issues));
     const invoice = await prisma.invoices.findUnique({ where: { id: parsed.data.invoiceId } });
     if (!invoice) return next(notFound("Invoice not found"));
-    if (isBachsConfigured()) {
-      const refund = await refundPayment({ reference: invoice.id, checkoutId: invoice.checkout_id ?? undefined });
-      if (!refund) logger.warn({ invoiceId: invoice.id }, "billing.refund: Bachs refund call failed — marking REFUNDED locally");
-    } else {
+    if (invoice.status === "REFUNDED") {
+      // Idempotent no-op: repeated refund requests neither re-call the
+      // provider nor write duplicate audit rows.
+      return res.json({ invoice: serializeInvoice(invoice), note: "Invoice already refunded." });
+    }
+    if (invoice.status !== "PAID") {
+      return next(badRequest("Only paid invoices can be refunded"));
+    }
+    const refund = await refundPayment({ reference: invoice.id, checkoutId: invoice.checkout_id ?? undefined });
+    if (refund.outcome === "failed") {
+      return next(new AppError(502, "BAD_GATEWAY", "Bachs.io refund failed — invoice left untouched"));
+    }
+    if (refund.outcome === "confirmed" && !refund.refunded) {
+      return next(unprocessable("Bachs.io did not confirm the refund — invoice left untouched"));
+    }
+    if (refund.outcome === "unconfigured") {
       logger.warn({ invoiceId: invoice.id }, "billing.refund: Bachs.io not configured — marking REFUNDED locally");
     }
     const updated = await prisma.invoices.update({ where: { id: invoice.id }, data: { status: "REFUNDED" } });
@@ -283,6 +312,13 @@ bachsWebhookRouter.post("/billing/webhooks/bachs", express.raw({ type: "*/*" }),
     }
     if (!invoice) {
       return res.json({ received: true, matched: false, invoiceId: reference });
+    }
+
+    // Idempotency / status guard: only a PENDING invoice transitions to PAID.
+    // Retried deliveries (and deliveries racing an admin refund) are matched
+    // no-ops — no second receipt email, notification, or status overwrite.
+    if (invoice.status !== "PENDING" || invoice.paid_at) {
+      return res.json({ received: true, matched: true, invoiceId: invoice.id, invoice: serializeInvoice(invoice) });
     }
 
     const updated = await prisma.invoices.update({

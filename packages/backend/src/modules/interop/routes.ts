@@ -10,6 +10,29 @@ export const interopRouter: Router = Router();
 interopRouter.use(sessionAuth);
 
 /**
+ * Export access rule shared by the grades and SCORM projections: ADMIN may
+ * export anyone, STUDENT only themselves, and TUTOR only students enrolled in
+ * a class whose arm is assigned to that tutor (class_enrollments → classes →
+ * class_arms.assigned_tutor_id).
+ */
+async function assertExportAccess(req: AuthedRequest, studentId: string): Promise<void> {
+  if (req.user!.role === "STUDENT" && studentId !== req.user!.id) {
+    throw forbidden("You can only export your own grades");
+  }
+  if (req.user!.role === "TUTOR") {
+    const enrollment = await prisma.class_enrollments.findFirst({
+      where: {
+        user_id: studentId,
+        class: { class_arms: { some: { assigned_tutor_id: req.user!.id } } },
+      },
+    });
+    if (!enrollment) {
+      throw forbidden("You can only export students enrolled in your classes");
+    }
+  }
+}
+
+/**
  * Interoperability wrappers (Phase 5):
  *   - xAPI statement emission + retrieval (scorm_xapi_records)
  *   - SCORM 2004 record ingestion (same store)
@@ -83,9 +106,7 @@ interopRouter.post("/scorm/records", requireRoles("STUDENT", "TUTOR"), async (re
 
 interopRouter.get("/export/grades/:studentId", requireRoles("TUTOR", "ADMIN", "STUDENT"), async (req: AuthedRequest, res: Response, next: NextFunction) => {
   try {
-    if (req.user!.role === "STUDENT" && req.params.studentId !== req.user!.id) {
-      throw forbidden("You can only export your own grades");
-    }
+    await assertExportAccess(req, req.params.studentId);
     const submissions = await prisma.submissions.findMany({
       where: { student_id: req.params.studentId },
       include: { student: { select: { email: true } } },
@@ -109,9 +130,7 @@ interopRouter.get("/export/grades/:studentId", requireRoles("TUTOR", "ADMIN", "S
 
 interopRouter.get("/export/scorm/:studentId", requireRoles("TUTOR", "ADMIN", "STUDENT"), async (req: AuthedRequest, res: Response, next: NextFunction) => {
   try {
-    if (req.user!.role === "STUDENT" && req.params.studentId !== req.user!.id) {
-      throw forbidden("You can only export your own records");
-    }
+    await assertExportAccess(req, req.params.studentId);
     const submissions = await prisma.submissions.findMany({
       where: { student_id: req.params.studentId },
     });
