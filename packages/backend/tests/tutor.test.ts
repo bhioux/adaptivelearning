@@ -321,7 +321,7 @@ describe("GET /proctoring/sessions — RBAC", () => {
 
     await handler(req, res, next);
 
-    expect(res.json).toHaveBeenCalledWith([]);
+    expect(res.json).toHaveBeenCalledWith({ sessions: [], total: 0, limit: 50, offset: 0 });
     expect(next).not.toHaveBeenCalled();
   });
 
