@@ -1,7 +1,8 @@
 /**
- * Student Dashboard — enrolled classes, progress stats, recent feed.
+ * Student Dashboard — enrolled classes, progress stats, news feed.
  */
 
+import { Link } from 'react-router-dom';
 import { DashboardLayout } from "../../layouts/DashboardLayout";
 import { Card, CardHeader, CardBody, Spinner } from "../../components/ui";
 import { useApiQuery } from "../../hooks/useApi";
@@ -22,6 +23,12 @@ interface ProgressStats {
 
 interface FeedItem {
   id: string;
+  title?: string;
+  sourceName?: string;
+  source?: string;
+  url?: string;
+  topics?: string[];
+  publishedAt?: string;
   content?: string;
   text?: string;
   createdAt?: string;
@@ -30,7 +37,7 @@ interface FeedItem {
 export function StudentDashboard() {
   const classes = useApiQuery<ClassItem[]>(["classes"], "/api/v1/classes");
   const progress = useApiQuery<ProgressStats>(["progress"], "/api/v1/progress");
-  const feed = useApiQuery<FeedItem[]>(["feed"], "/api/v1/feed");
+  const feed = useApiQuery<{ items: FeedItem[]; prefs: unknown }>(['feed'], '/api/v1/feed');
 
   return (
     <DashboardLayout>
@@ -110,32 +117,49 @@ export function StudentDashboard() {
           </CardBody>
         </Card>
 
-        {/* Recent Feed */}
+        {/* News Feed */}
         <Card className="md:col-span-2">
-          <CardHeader>
-            <h2 className="text-heading-sm font-semibold text-text">Recent Activity</h2>
+          <CardHeader className="flex items-center justify-between">
+            <h2 className="text-heading-sm font-semibold text-text">News Feed</h2>
+            <Link to="/feed" className="text-body-sm text-primary hover:underline">View all</Link>
           </CardHeader>
           <CardBody>
             {feed.isLoading && (
-              <div className="flex justify-center py-4">
-                <Spinner />
-              </div>
+              <div className="flex justify-center py-4"><Spinner /></div>
             )}
             {feed.isError && (
               <p className="text-danger text-body-sm">Failed to load feed.</p>
             )}
-            {feed.data && feed.data.length === 0 && (
-              <p className="text-text-muted text-body-sm">No recent activity.</p>
+            {feed.data && feed.data.items.length === 0 && (
+              <p className="text-text-muted text-body-sm">No news yet.</p>
             )}
-            {feed.data && feed.data.length > 0 && (
+            {feed.data && feed.data.items.length > 0 && (
               <ul className="space-y-3">
-                {feed.data.slice(0, 5).map((item) => (
-                  <li key={item.id} className="text-body-sm text-text border-b border-border-subtle pb-2 last:border-0">
-                    <p>{item.content ?? item.text ?? "—"}</p>
-                    {item.createdAt && (
-                      <p className="text-text-dim text-caption mt-0.5">
-                        {new Date(item.createdAt).toLocaleString()}
-                      </p>
+                {feed.data.items.slice(0, 5).map((item) => (
+                  <li key={item.id} className="border-b border-border-subtle pb-3 last:border-0">
+                    {item.url ? (
+                      <a href={item.url} target="_blank" rel="noopener noreferrer" className="text-body-sm font-medium text-text hover:underline">
+                        {item.title ?? item.content ?? '—'}
+                      </a>
+                    ) : (
+                      <p className="text-body-sm font-medium text-text">{item.title ?? item.content ?? '—'}</p>
+                    )}
+                    <div className="flex gap-3 mt-0.5">
+                      {(item.sourceName ?? item.source) && (
+                        <span className="text-caption text-text-muted">{item.sourceName ?? item.source}</span>
+                      )}
+                      {(item.publishedAt ?? item.createdAt) && (
+                        <span className="text-caption text-text-dim">
+                          {new Date(item.publishedAt ?? item.createdAt!).toLocaleDateString()}
+                        </span>
+                      )}
+                    </div>
+                    {item.topics && item.topics.length > 0 && (
+                      <div className="flex flex-wrap gap-1 mt-1">
+                        {item.topics.map((t) => (
+                          <span key={t} className="px-1.5 py-0.5 rounded text-caption bg-surface-2 text-text-muted">{t}</span>
+                        ))}
+                      </div>
                     )}
                   </li>
                 ))}

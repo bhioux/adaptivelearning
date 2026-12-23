@@ -5,11 +5,13 @@ import { queues, workerNames } from "../lib/queue";
 import { runRemindersJob } from "./reminders";
 import { runProgressReportsJob } from "./progressReports";
 import { runPayoutsJob } from "./payouts";
+import { runNewsIngestJob } from "./newsIngest";
 
-const PROCESSORS: Record<string, (job: Job) => Promise<void>> = {
+const PROCESSORS: Record<string, (job: Job) => Promise<unknown>> = {
   reminders: runRemindersJob,
   progressReports: runProgressReportsJob,
   payouts: runPayoutsJob,
+  news: runNewsIngestJob,
 };
 
 export async function startWorkers(): Promise<void> {

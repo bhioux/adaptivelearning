@@ -429,3 +429,27 @@ model live_chat_messages {
   user       users         @relation(fields: [user_id], references: [id])
   @@index([session_id])
 }
+
+model news_feed_sources {
+  id          String   @id @default(uuid())
+  name        String   @unique
+  url         String
+  topics      Json     @default("[]")
+  is_active   Boolean  @default(true) @map("is_active")
+  created_at  DateTime @default(now()) @map("created_at")
+}
+
+model news_items {
+  id           String   @id @default(uuid())
+  source_name  String   @map("source_name")
+  title        String
+  description  String   @db.Text
+  url          String   @unique
+  topics       Json     @default("[]")
+  published_at DateTime @map("published_at")
+  safe_score   Float    @default(1.0) @map("safe_score")
+  status       String   @default("approved")
+  created_at   DateTime @default(now()) @map("created_at")
+  @@index([status])
+  @@index([published_at])
+}

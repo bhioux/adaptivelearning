@@ -24,7 +24,7 @@ interface ClassItem {
   arms?: ClassArm[];
 }
 
-type Tab = "users" | "classes" | "audit" | "worklogs" | "content";
+type Tab = "users" | "classes" | "audit" | "worklogs" | "content" | "news";
 
 export function AdminDashboard() {
   const [activeTab, setActiveTab] = useState<Tab>("users");
@@ -52,6 +52,16 @@ export function AdminDashboard() {
   const [deletingId, setDeletingId] = useState<string | null>(null);
   const [verifyingId, setVerifyingId] = useState<string | null>(null);
   const [actionError, setActionError] = useState("");
+
+  const [ingestLoading, setIngestLoading] = useState(false);
+  const [ingestResult, setIngestResult] = useState('');
+  const [moderatingId, setModeratingId] = useState<string | null>(null);
+
+  const pendingNews = useApiQuery<{ items: Array<{ id: string; title: string; source_name?: string; sourceName?: string; topics: unknown; safe_score?: number; safeScore?: number; publishedAt?: string; published_at?: string; url: string }>, total: number }>(
+    ['news', 'pending'],
+    '/api/v1/news?status=pending&limit=50',
+    { enabled: activeTab === 'news' },
+  );
 
   const handleDeleteUser = async (id: string, email: string) => {
     if (!window.confirm(`Delete user ${email}? This cannot be undone.`)) return;
@@ -100,12 +110,40 @@ export function AdminDashboard() {
     }
   };
 
+  const handleTriggerIngest = async () => {
+    setIngestLoading(true);
+    setIngestResult('');
+    try {
+      const result = await api.post<{ queued: boolean; message: string }>('/api/v1/news/ingest');
+      setIngestResult(result.message);
+      pendingNews.refetch();
+    } catch (err) {
+      setIngestResult(err instanceof AppError ? err.message : 'Failed to trigger ingest.');
+    } finally {
+      setIngestLoading(false);
+    }
+  };
+
+  const handleModerateItem = async (id: string, status: 'approved' | 'rejected') => {
+    setModeratingId(id);
+    setActionError('');
+    try {
+      await api.patch(`/api/v1/news/items/${id}`, { status });
+      pendingNews.refetch();
+    } catch (err) {
+      setActionError(err instanceof AppError ? err.message : 'Failed to moderate item.');
+    } finally {
+      setModeratingId(null);
+    }
+  };
+
   const tabs: { key: Tab; label: string }[] = [
     { key: "users", label: "Users" },
     { key: "classes", label: "Classes" },
     { key: "audit", label: "Audit Log" },
     { key: "worklogs", label: "Work Logs" },
     { key: "content", label: "Content" },
+    { key: "news", label: "News" },
   ];
 
   return (
@@ -380,6 +418,80 @@ export function AdminDashboard() {
                 <p className="text-text-muted mt-1">GUID: <span className="font-mono text-text">{videoResult.videoGuid}</span></p>
                 <p className="text-text-muted mt-1">Upload URL: <span className="font-mono text-text break-all">{videoResult.uploadUrl}</span></p>
                 <p className="text-text-muted mt-2 text-caption">Use a TUS client or PUT to the upload URL with your video file and <code>AccessKey</code> header.</p>
+              </div>
+            )}
+          </CardBody>
+        </Card>
+      )}
+
+      {/* News Tab */}
+      {activeTab === 'news' && (
+        <Card>
+          <CardHeader className="flex items-center justify-between">
+            <h2 className="text-heading-sm font-semibold text-text">News Moderation</h2>
+            <Button onClick={handleTriggerIngest} disabled={ingestLoading} size="sm">
+              {ingestLoading ? 'Triggering...' : 'Trigger Ingest'}
+            </Button>
+          </CardHeader>
+          <CardBody className="flex flex-col gap-4">
+            {ingestResult && (
+              <div className="p-3 rounded-md bg-surface-2 text-body-sm text-text">{ingestResult}</div>
+            )}
+            <h3 className="text-body-sm font-medium text-text-muted">Pending Moderation Queue</h3>
+            {pendingNews.isLoading && <div className="flex justify-center py-4"><Spinner /></div>}
+            {pendingNews.isError && <p className="text-danger text-body-sm">Failed to load pending items.</p>}
+            {pendingNews.data && pendingNews.data.items.length === 0 && (
+              <p className="text-text-muted text-body-sm">No items pending moderation.</p>
+            )}
+            {pendingNews.data && pendingNews.data.items.length > 0 && (
+              <div className="overflow-x-auto">
+                <table className="w-full text-body-sm">
+                  <thead>
+                    <tr className="border-b border-border-subtle text-text-muted text-left">
+                      <th className="pb-2 pr-4 font-medium">Title</th>
+                      <th className="pb-2 pr-4 font-medium">Source</th>
+                      <th className="pb-2 pr-4 font-medium">Topics</th>
+                      <th className="pb-2 pr-4 font-medium">Safe Score</th>
+                      <th className="pb-2 font-medium">Actions</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {pendingNews.data.items.map((item) => (
+                      <tr key={item.id} className="border-b border-border-subtle last:border-0">
+                        <td className="py-2 pr-4 text-text">
+                          <a href={item.url} target="_blank" rel="noopener noreferrer" className="underline hover:text-primary">
+                            {item.title}
+                          </a>
+                        </td>
+                        <td className="py-2 pr-4 text-text-muted">{item.sourceName ?? item.source_name}</td>
+                        <td className="py-2 pr-4 text-text-muted">
+                          {Array.isArray(item.topics) ? (item.topics as string[]).join(', ') : ''}
+                        </td>
+                        <td className="py-2 pr-4 text-text-muted">
+                          {((item.safeScore ?? item.safe_score ?? 0) * 100).toFixed(0)}%
+                        </td>
+                        <td className="py-2 flex gap-2">
+                          <Button
+                            size="sm"
+                            variant="outline"
+                            disabled={moderatingId === item.id}
+                            onClick={() => handleModerateItem(item.id, 'approved')}
+                          >
+                            Approve
+                          </Button>
+                          <Button
+                            size="sm"
+                            variant="danger"
+                            disabled={moderatingId === item.id}
+                            onClick={() => handleModerateItem(item.id, 'rejected')}
+                          >
+                            Reject
+                          </Button>
+                        </td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
               </div>
             )}
           </CardBody>

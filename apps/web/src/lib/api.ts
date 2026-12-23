@@ -89,4 +89,11 @@ export const api = {
 
   delete: <T>(endpoint: string, options?: RequestOptions) =>
     apiFetch<T>(endpoint, { ...options, method: "DELETE" }),
+
+  patch: <T>(endpoint: string, body?: unknown, options?: RequestOptions) =>
+    apiFetch<T>(endpoint, {
+      ...options,
+      method: "PATCH",
+      body: body ? JSON.stringify(body) : undefined,
+    }),
 };

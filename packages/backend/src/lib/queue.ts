@@ -3,6 +3,7 @@ import { logger } from "./logger";
 import { env } from "../config/env";
 import { prisma } from "../db/prisma";
 import { scheduleWeeklyReport } from "../jobs/progressReports";
+import { scheduleNewsIngest } from "../jobs/newsIngest";
 
 const redisConnection = {
   url: env.REDIS_URL,
@@ -11,14 +12,15 @@ const redisConnection = {
   retryStrategy: undefined,
 };
 
-export type WorkerName = "reminders" | "progressReports" | "payouts";
+export type WorkerName = "reminders" | "progressReports" | "payouts" | "news";
 
-export const workerNames: WorkerName[] = ["reminders", "progressReports", "payouts"];
+export const workerNames: WorkerName[] = ["reminders", "progressReports", "payouts", "news"];
 
 export const queues: Record<WorkerName, Queue> = {
   reminders: new Queue("reminders", { connection: redisConnection }),
   progressReports: new Queue("progressReports", { connection: redisConnection }),
   payouts: new Queue("payouts", { connection: redisConnection }),
+  news: new Queue("news", { connection: redisConnection }),
 };
 
 export interface JobData {
@@ -71,5 +73,10 @@ export async function startScheduler(): Promise<void> {
     logger.info({ count: users.length }, "scheduler: weekly reports scheduled");
   } catch (err) {
     logger.warn({ err }, "scheduler: failed to schedule weekly reports");
+  }
+  try {
+    await scheduleNewsIngest();
+  } catch (err) {
+    logger.warn({ err }, "scheduler: failed to schedule news ingest");
   }
 }

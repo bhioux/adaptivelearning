@@ -361,3 +361,36 @@ export interface SneakPeekStatusResponse {
 export interface LiveSessionEndResponse extends LiveSessionSummary {
   attendanceCount: number;
 }
+
+export interface NewsItem {
+  id: string;
+  sourceName: string;
+  title: string;
+  description: string;
+  url: string;
+  topics: string[];
+  publishedAt: string;
+  safeScore: number;
+  status: string;
+}
+
+export interface NewsIngestResponse {
+  queued: boolean;
+  message: string;
+}
+
+export interface NewsListResponse {
+  items: NewsItem[];
+  total: number;
+}
+
+export interface FeedItem extends NewsItem {
+  source?: string;
+  muted: boolean;
+  tags: string[];
+}
+
+export interface FeedResponse {
+  items: FeedItem[];
+  prefs: SocialFeedPrefs | null;
+}

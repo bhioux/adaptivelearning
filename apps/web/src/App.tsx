@@ -11,6 +11,7 @@ import { DashboardRouter } from "./pages/dashboard/index.tsx";
 import { CoursePlayerPage } from "./pages/courses";
 import { LiveClassPage } from "./pages/live";
 import { NotificationPrefsPage } from "./pages/notifications";
+import { FeedPage } from "./pages/social/FeedPage";
 import type { Role } from "@al/shared";
 
 // Create a client
@@ -120,6 +121,7 @@ function AppContent() {
             <Route path="/courses/:courseId/lessons/:lessonId" element={<CoursePlayerPage />} />
             <Route path="/live/:sessionId" element={<LiveClassPage />} />
             <Route path="/notifications/prefs" element={<NotificationPrefsPage />} />
+            <Route path="/feed" element={<FeedPage />} />
           </Route>
 
           {/* Admin-only routes */}

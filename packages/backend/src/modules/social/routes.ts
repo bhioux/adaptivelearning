@@ -67,18 +67,52 @@ const toPrefsResponse = (p: SocialFeedPrefsRecord) => ({
 socialRouter.get("/feed", requireRoles("STUDENT", "TUTOR", "PARENT", "ADMIN"), async (req: AuthedRequest, res: Response, next: NextFunction) => {
   try {
     const prefs = await prisma.social_feed_prefs.findUnique({ where: { user_id: req.user!.id } });
-    const topics = prefs?.topics as string[] | undefined;
-    const muted = (prefs?.muted_sources as string[] | undefined) ?? [];
-    let items = FALLBACK_ITEMS;
-    if (topics && topics.length > 0) {
-      const wanted = new Set(topics);
-      items = items.filter((item) => item.topics.some((t) => wanted.has(t)));
+    const userTopics = Array.isArray(prefs?.topics) ? (prefs!.topics as string[]) : [];
+    const muted = Array.isArray(prefs?.muted_sources) ? (prefs!.muted_sources as string[]) : [];
+
+    const dbItems = await prisma.news_items.findMany({
+      where: { status: 'approved', safe_score: { gte: 0.5 } },
+      orderBy: { published_at: 'desc' },
+      take: 40,
+    });
+
+    let filtered = dbItems;
+    if (userTopics.length > 0) {
+      const wanted = new Set(userTopics);
+      filtered = dbItems.filter((item) => {
+        const itemTopics = Array.isArray(item.topics) ? (item.topics as string[]) : [];
+        return itemTopics.some((t) => wanted.has(t));
+      });
     }
-    const itemsOut = items
-      .filter((item) => !muted.includes(item.source))
-      .slice(0, 20)
-      .map((item) => ({ ...item, muted: false, tags: item.topics }));
-    res.json({ items: itemsOut, prefs: prefs ? toPrefsResponse(prefs) : null });
+    if (muted.length > 0) {
+      filtered = filtered.filter((item) => !muted.includes(item.source_name));
+    }
+
+    // Fallback to FALLBACK_ITEMS if DB has no data yet (before first ingest)
+    if (filtered.length === 0) {
+      const fallback = FALLBACK_ITEMS
+        .filter((item) => !muted.includes(item.source))
+        .slice(0, 20)
+        .map((item) => ({ ...item, sourceName: item.source, muted: false, tags: item.topics }));
+      return res.json({ items: fallback, prefs: prefs ? toPrefsResponse(prefs) : null });
+    }
+
+    const items = filtered.slice(0, 20).map((item) => ({
+      id: item.id,
+      sourceName: item.source_name,
+      source: item.source_name,
+      title: item.title,
+      description: item.description,
+      url: item.url,
+      topics: Array.isArray(item.topics) ? (item.topics as string[]) : [],
+      publishedAt: item.published_at.toISOString(),
+      safeScore: item.safe_score,
+      status: item.status,
+      muted: false,
+      tags: Array.isArray(item.topics) ? (item.topics as string[]) : [],
+    }));
+
+    res.json({ items, prefs: prefs ? toPrefsResponse(prefs) : null });
   } catch (err) {
     next(err);
   }
