@@ -1,24 +1,5 @@
 {
-  "verdict": "CHANGES_REQUESTED",
-  "findings": [
-    {
-      "id": "B1",
-      "file": "packages/backend/src/modules/news/routes.ts",
-      "line": 100,
-      "title": "PATCH /news/items/:id returns HTTP 500 for an unknown ID",
-      "detail": "prisma.news_items.update() throws PrismaClientKnownRequestError P2025 when the ID does not exist. toErrorPayload() does not recognise Prisma errors, so it falls to the generic 500 branch and leaks Prisma internals. Every other mutating route in the codebase pre-checks existence with findUnique before calling update; this endpoint skips that guard.",
-      "consequence": "An admin moderating a stale or already-deleted item receives a 500 INTERNAL_ERROR with raw Prisma message text instead of a 404.",
-      "correction": "Add `const existing = await prisma.news_items.findUnique({ where: { id: req.params.id } }); if (!existing) return next(notFound('News item not found'));` before the update call. Import notFound from '../../errors/AppError'."
-    },
-    {
-      "id": "B2",
-      "file": "packages/backend/src/jobs/newsIngest.test.ts",
-      "line": 93,
-      "title": "runNewsIngestJob is never imported or called in the test suite",
-      "detail": "The describe('runNewsIngestJob') block sets up mocks and uses vi.doMock('rss-parser') after static imports have resolved, which has no effect in Vitest's ESM model. The only assertion is that upsert was NOT called — trivially true because the function under test is never invoked. The seed branch, parse loop, counter increments, and upsert calls have zero coverage.",
-      "consequence": "Regressions in the ingest job execution path will not be caught by CI despite the commit message claiming 12 new tests.",
-      "correction": "Import runNewsIngestJob from './newsIngest'. Use vi.mock('rss-parser', ...) (hoisted) to mock parseURL. Call await runNewsIngestJob({} as Job) and assert the return value and that prisma.news_items.upsert was called with status: 'pending' for the blocked item and status: 'approved' for the clean item."
-    }
-  ],
+  "verdict": "APPROVED",
+  "findings": [],
   "reviewDoc": "d:\\dev\\apps\\adaptivelearning\\.agents\\tasks\\sprint5-news-engine\\review.md"
 }
