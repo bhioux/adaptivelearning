@@ -27,10 +27,15 @@ vi.mock("../src/db/prisma", () => ({
     },
     payouts: {
       findMany: vi.fn(),
+      findUnique: vi.fn(),
       create: vi.fn(),
+      update: vi.fn(),
     },
     tutor_work_logs: {
       findMany: vi.fn(),
+      findUnique: vi.fn(),
+      create: vi.fn(),
+      update: vi.fn(),
       updateMany: vi.fn(),
     },
     users: {
@@ -78,6 +83,34 @@ function makeInvoice(overrides: Record<string, unknown> = {}) {
     checkout_id: null,
     created_at: new Date(),
     paid_at: null,
+    ...overrides,
+  };
+}
+
+function makePayout(overrides: Record<string, unknown> = {}) {
+  return {
+    id: "pay-1",
+    tutor_id: "tutor-1",
+    amount: 120,
+    method: "bank_transfer",
+    status: "PENDING",
+    created_at: new Date(),
+    issued_at: null,
+    completed_at: null,
+    ...overrides,
+  };
+}
+
+function makeWorkLog(overrides: Record<string, unknown> = {}) {
+  return {
+    id: "log-1",
+    tutor_id: "tutor-1",
+    hours_worked: 4,
+    rate_per_hour: 30,
+    verified: false,
+    payout_status: "PENDING",
+    created_at: new Date(),
+    updated_at: new Date(),
     ...overrides,
   };
 }
@@ -284,5 +317,299 @@ describe("POST /billing/refunds — ADMIN refund", () => {
     const payload = vi.mocked(res.json).mock.calls[0][0] as { invoice: { status: string } };
     expect(payload.invoice.status).toBe("REFUNDED");
     expect(next).not.toHaveBeenCalled();
+  });
+});
+
+// ---------------------------------------------------------------------------
+// PATCH /billing/payouts/:id — ADMIN status transitions
+// ---------------------------------------------------------------------------
+
+describe("PATCH /billing/payouts/:id — status transitions", () => {
+  it("rejects an invalid status with a 400 AppError via next", async () => {
+    const { routes, prisma } = await loadBillingModules();
+
+    const handler = findRouteHandler(routes.billingRouter, "/billing/payouts/:id", "patch");
+
+    const req = {
+      params: { id: "pay-1" },
+      body: { status: "WOKE_UP" },
+      user: { id: "admin-1", role: "ADMIN", email: "admin@test.com" },
+      ip: "127.0.0.1",
+    };
+    const res = makeRes();
+    let caughtError: unknown = null;
+    const next = vi.fn((err?: unknown) => { caughtError = err; });
+
+    await handler(req, res, next);
+
+    expect(next).toHaveBeenCalled();
+    expect((caughtError as { statusCode?: number })?.statusCode).toBe(400);
+    expect(prisma.payouts.findUnique).not.toHaveBeenCalled();
+    expect(prisma.payouts.update).not.toHaveBeenCalled();
+  });
+
+  it("lets the requireRoles middleware reject a TUTOR caller with a 403 AppError", async () => {
+    const { routes } = await loadBillingModules();
+
+    const r = routes.billingRouter as unknown as {
+      stack: Array<{
+        route?: {
+          path: string;
+          methods: Record<string, boolean>;
+          stack: Array<{ handle: (...args: unknown[]) => unknown }>;
+        };
+      }>;
+    };
+    const layer = r.stack.find(
+      (l) => l.route?.path === "/billing/payouts/:id" && l.route?.methods?.patch,
+    );
+    expect(layer).toBeDefined();
+    const handlers = layer!.route!.stack;
+    const requireRolesHandler = handlers[handlers.length - 2].handle;
+
+    const req = { user: { id: "tutor-1", role: "TUTOR", email: "tutor@test.com" } };
+    const res = makeRes();
+    let caughtError: unknown = null;
+    const next = vi.fn((err?: unknown) => { caughtError = err; });
+
+    await requireRolesHandler(req, res, next);
+
+    expect(next).toHaveBeenCalled();
+    expect((caughtError as { statusCode?: number })?.statusCode).toBe(403);
+  });
+
+  it("404s via next when the payout id is unknown", async () => {
+    const { routes, prisma } = await loadBillingModules();
+
+    vi.mocked(prisma.payouts.findUnique).mockResolvedValue(null as never);
+
+    const handler = findRouteHandler(routes.billingRouter, "/billing/payouts/:id", "patch");
+
+    const req = {
+      params: { id: "missing" },
+      body: { status: "ISSUED" },
+      user: { id: "admin-1", role: "ADMIN", email: "admin@test.com" },
+      ip: "127.0.0.1",
+    };
+    const res = makeRes();
+    let caughtError: unknown = null;
+    const next = vi.fn((err?: unknown) => { caughtError = err; });
+
+    await handler(req, res, next);
+
+    expect(next).toHaveBeenCalled();
+    expect((caughtError as { statusCode?: number })?.statusCode).toBe(404);
+    expect(prisma.payouts.update).not.toHaveBeenCalled();
+  });
+
+  it("stamps completed_at, writes an audit row and notifies the tutor on COMPLETED", async () => {
+    const { routes, prisma, notifyModule } = await loadBillingModules();
+
+    vi.mocked(prisma.payouts.findUnique).mockResolvedValue(makePayout() as never);
+    vi.mocked(prisma.payouts.update).mockResolvedValue(makePayout({ status: "COMPLETED", completed_at: new Date() }) as never);
+    vi.mocked(prisma.users.findUnique).mockResolvedValue({ id: "admin-1", email: "admin@test.com", role: "ADMIN" } as never);
+    vi.mocked(prisma.audit_logs.create).mockResolvedValue({} as never);
+
+    const handler = findRouteHandler(routes.billingRouter, "/billing/payouts/:id", "patch");
+
+    const req = {
+      params: { id: "pay-1" },
+      body: { status: "COMPLETED" },
+      user: { id: "admin-1", role: "ADMIN", email: "admin@test.com" },
+      ip: "127.0.0.1",
+    };
+    const res = makeRes();
+    const next = vi.fn();
+
+    await handler(req, res, next);
+
+    expect(prisma.payouts.update).toHaveBeenCalledWith(
+      expect.objectContaining({
+        where: { id: "pay-1" },
+        data: expect.objectContaining({ status: "COMPLETED" }),
+      }),
+    );
+    const updateArgs = vi.mocked(prisma.payouts.update).mock.calls[0][0] as { data: { completed_at: Date } };
+    expect(updateArgs.data.completed_at).toBeInstanceOf(Date);
+    expect(prisma.audit_logs.create).toHaveBeenCalledWith(
+      expect.objectContaining({
+        data: expect.objectContaining({
+          action: "billing.payout.update",
+          entity: "payout",
+          entity_id: "pay-1",
+        }),
+      }),
+    );
+    expect(notifyModule.notify).toHaveBeenCalledWith(
+      "tutor-1",
+      { title: "Payout completed", body: "Your payout has been completed." },
+    );
+    const payload = vi.mocked(res.json).mock.calls[0][0] as { payout: { status: string } };
+    expect(payload.payout.status).toBe("COMPLETED");
+    expect(next).not.toHaveBeenCalled();
+  });
+});
+
+// ---------------------------------------------------------------------------
+// Work-log endpoints
+// ---------------------------------------------------------------------------
+
+describe("GET /billing/work-logs — serialized list", () => {
+  it("returns the mapped array directly for the admin work-logs tab", async () => {
+    const { routes, prisma } = await loadBillingModules();
+
+    vi.mocked(prisma.tutor_work_logs.findMany).mockResolvedValue([
+      makeWorkLog(),
+      makeWorkLog({ id: "log-2", tutor_id: "tutor-2", verified: true, payout_status: "PROCESSED" }),
+    ] as never);
+
+    const handler = findRouteHandler(routes.billingRouter, "/billing/work-logs", "get");
+
+    const req = { user: { id: "admin-1", role: "ADMIN", email: "admin@test.com" } };
+    const res = makeRes();
+    const next = vi.fn();
+
+    await handler(req, res, next);
+
+    const payload = vi.mocked(res.json).mock.calls[0][0] as Array<Record<string, unknown>>;
+    expect(Array.isArray(payload)).toBe(true);
+    expect(payload).toHaveLength(2);
+    expect(payload[0]).toMatchObject({
+      id: "log-1",
+      tutorId: "tutor-1",
+      hoursWorked: 4,
+      ratePerHour: 30,
+      verified: false,
+      payoutStatus: "PENDING",
+    });
+    expect(typeof payload[0].createdAt).toBe("string");
+    expect(payload[1]).toMatchObject({ id: "log-2", verified: true, payoutStatus: "PROCESSED" });
+    expect(next).not.toHaveBeenCalled();
+  });
+});
+
+describe("POST /billing/work-logs — tutor log creation", () => {
+  it("rejects an invalid body with a 400 AppError and performs no create", async () => {
+    const { routes, prisma } = await loadBillingModules();
+
+    const handler = findRouteHandler(routes.billingRouter, "/billing/work-logs", "post");
+
+    const req = {
+      body: { hoursWorked: -1, ratePerHour: 30 },
+      user: { id: "tutor-1", role: "TUTOR", email: "tutor@test.com" },
+      ip: "127.0.0.1",
+    };
+    const res = makeRes();
+    let caughtError: unknown = null;
+    const next = vi.fn((err?: unknown) => { caughtError = err; });
+
+    await handler(req, res, next);
+
+    expect(next).toHaveBeenCalled();
+    expect((caughtError as { statusCode?: number })?.statusCode).toBe(400);
+    expect(prisma.tutor_work_logs.create).not.toHaveBeenCalled();
+  });
+
+  it("creates a PENDING unverified log for the calling tutor and responds 201", async () => {
+    const { routes, prisma } = await loadBillingModules();
+
+    vi.mocked(prisma.tutor_work_logs.create).mockResolvedValue(makeWorkLog() as never);
+
+    const handler = findRouteHandler(routes.billingRouter, "/billing/work-logs", "post");
+
+    const req = {
+      body: { hoursWorked: 4, ratePerHour: 30 },
+      user: { id: "tutor-1", role: "TUTOR", email: "tutor@test.com" },
+      ip: "127.0.0.1",
+    };
+    const res = makeRes();
+    const next = vi.fn();
+
+    await handler(req, res, next);
+
+    expect(prisma.tutor_work_logs.create).toHaveBeenCalledWith(
+      expect.objectContaining({
+        data: expect.objectContaining({
+          tutor_id: "tutor-1",
+          hours_worked: 4,
+          rate_per_hour: 30,
+          verified: false,
+          payout_status: "PENDING",
+        }),
+      }),
+    );
+    expect(res.status).toHaveBeenCalledWith(201);
+    const payload = vi.mocked(res.json).mock.calls[0][0] as Record<string, unknown>;
+    expect(payload).toMatchObject({ id: "log-1", tutorId: "tutor-1", hoursWorked: 4, ratePerHour: 30 });
+    expect(next).not.toHaveBeenCalled();
+  });
+});
+
+describe("PATCH /billing/work-logs/:id/verify — admin verification", () => {
+  it("sets verified true, writes an audit row and notifies the tutor", async () => {
+    const { routes, prisma, notifyModule } = await loadBillingModules();
+
+    vi.mocked(prisma.tutor_work_logs.findUnique).mockResolvedValue(makeWorkLog() as never);
+    vi.mocked(prisma.tutor_work_logs.update).mockResolvedValue(makeWorkLog({ verified: true }) as never);
+    vi.mocked(prisma.users.findUnique).mockResolvedValue({ id: "admin-1", email: "admin@test.com", role: "ADMIN" } as never);
+    vi.mocked(prisma.audit_logs.create).mockResolvedValue({} as never);
+
+    const handler = findRouteHandler(routes.billingRouter, "/billing/work-logs/:id/verify", "patch");
+
+    const req = {
+      params: { id: "log-1" },
+      user: { id: "admin-1", role: "ADMIN", email: "admin@test.com" },
+      ip: "127.0.0.1",
+    };
+    const res = makeRes();
+    const next = vi.fn();
+
+    await handler(req, res, next);
+
+    expect(prisma.tutor_work_logs.update).toHaveBeenCalledWith(
+      expect.objectContaining({
+        where: { id: "log-1" },
+        data: { verified: true },
+      }),
+    );
+    expect(prisma.audit_logs.create).toHaveBeenCalledWith(
+      expect.objectContaining({
+        data: expect.objectContaining({
+          action: "billing.worklog.verify",
+          entity: "tutor_work_logs",
+          entity_id: "log-1",
+        }),
+      }),
+    );
+    expect(notifyModule.notify).toHaveBeenCalledWith(
+      "tutor-1",
+      { title: "Work log verified", body: "Your work log has been verified." },
+    );
+    const payload = vi.mocked(res.json).mock.calls[0][0] as Record<string, unknown>;
+    expect(payload).toMatchObject({ id: "log-1", verified: true });
+    expect(next).not.toHaveBeenCalled();
+  });
+
+  it("404s via next when the work log id is unknown", async () => {
+    const { routes, prisma } = await loadBillingModules();
+
+    vi.mocked(prisma.tutor_work_logs.findUnique).mockResolvedValue(null as never);
+
+    const handler = findRouteHandler(routes.billingRouter, "/billing/work-logs/:id/verify", "patch");
+
+    const req = {
+      params: { id: "missing" },
+      user: { id: "admin-1", role: "ADMIN", email: "admin@test.com" },
+      ip: "127.0.0.1",
+    };
+    const res = makeRes();
+    let caughtError: unknown = null;
+    const next = vi.fn((err?: unknown) => { caughtError = err; });
+
+    await handler(req, res, next);
+
+    expect(next).toHaveBeenCalled();
+    expect((caughtError as { statusCode?: number })?.statusCode).toBe(404);
+    expect(prisma.tutor_work_logs.update).not.toHaveBeenCalled();
   });
 });

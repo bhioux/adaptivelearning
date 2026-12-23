@@ -25,6 +25,16 @@ const serializePayout = (p: { id: string; tutor_id: string; amount: number; meth
   completedAt: p.completed_at ? p.completed_at.toISOString() : null,
 });
 
+const serializeWorkLog = (l: { id: string; tutor_id: string; hours_worked: number; rate_per_hour: number; verified: boolean; payout_status: string; created_at: Date }) => ({
+  id: l.id,
+  tutorId: l.tutor_id,
+  hoursWorked: l.hours_worked,
+  ratePerHour: l.rate_per_hour,
+  verified: l.verified,
+  payoutStatus: l.payout_status,
+  createdAt: l.created_at.toISOString(),
+});
+
 const serializeInvoice = (i: { id: string; customer_id: string; amount: number; currency: string; status: string; checkout_id: string | null; created_at: Date; paid_at: Date | null }) => ({
   id: i.id,
   customerId: i.customer_id,
@@ -78,10 +88,74 @@ billingRouter.get("/billing/tutor-stats/:tutorId", requireRoles("ADMIN", "TUTOR"
   }
 });
 
+billingRouter.get("/billing/work-logs", requireRoles("ADMIN"), async (_req: AuthedRequest, res: Response, next: NextFunction) => {
+  try {
+    const logs = await prisma.tutor_work_logs.findMany({ orderBy: { created_at: "desc" }, take: 200 });
+    res.json(logs.map(serializeWorkLog));
+  } catch (err) {
+    next(err);
+  }
+});
+
+billingRouter.post("/billing/work-logs", requireRoles("TUTOR"), async (req: AuthedRequest, res: Response, next: NextFunction) => {
+  try {
+    const parsed = z.object({
+      hoursWorked: z.number().positive(),
+      ratePerHour: z.number().positive(),
+    }).safeParse(req.body);
+    if (!parsed.success) return next(badRequest("Invalid request body", parsed.error.issues));
+    const log = await prisma.tutor_work_logs.create({
+      data: {
+        tutor_id: req.user!.id,
+        hours_worked: parsed.data.hoursWorked,
+        rate_per_hour: parsed.data.ratePerHour,
+        verified: false,
+        payout_status: "PENDING",
+      },
+    });
+    res.status(201).json(serializeWorkLog(log));
+  } catch (err) {
+    next(err);
+  }
+});
+
+billingRouter.patch("/billing/work-logs/:id/verify", requireRoles("ADMIN"), async (req: AuthedRequest, res: Response, next: NextFunction) => {
+  try {
+    const log = await prisma.tutor_work_logs.findUnique({ where: { id: req.params.id } });
+    if (!log) return next(notFound("Work log not found"));
+    const updated = await prisma.tutor_work_logs.update({ where: { id: log.id }, data: { verified: true } });
+    await logAudit(req, "billing.worklog.verify", "tutor_work_logs", log.id);
+    await notify(log.tutor_id, { title: "Work log verified", body: "Your work log has been verified." });
+    res.json(serializeWorkLog(updated));
+  } catch (err) {
+    next(err);
+  }
+});
+
 billingRouter.post("/billing/payouts", requireRoles("ADMIN"), async (_req: AuthedRequest, res: Response, next: NextFunction) => {
   try {
     const payouts = await calculateDuePayouts();
     res.json({ payouts: payouts.map((p) => ({ tutorId: p.tutorId, amount: p.amount })) });
+  } catch (err) {
+    next(err);
+  }
+});
+
+billingRouter.patch("/billing/payouts/:id", requireRoles("ADMIN"), async (req: AuthedRequest, res: Response, next: NextFunction) => {
+  try {
+    const parsed = z.object({ status: z.enum(["ISSUED", "COMPLETED", "FAILED"]) }).safeParse(req.body);
+    if (!parsed.success) return next(badRequest("Invalid request body", parsed.error.issues));
+    const payout = await prisma.payouts.findUnique({ where: { id: req.params.id } });
+    if (!payout) return next(notFound("Payout not found"));
+    const data: { status: string; issued_at?: Date; completed_at?: Date } = { status: parsed.data.status };
+    if (parsed.data.status === "ISSUED") data.issued_at = new Date();
+    if (parsed.data.status === "COMPLETED") data.completed_at = new Date();
+    const updated = await prisma.payouts.update({ where: { id: payout.id }, data: data as never });
+    await logAudit(req, "billing.payout.update", "payout", payout.id, { status: parsed.data.status });
+    if (parsed.data.status === "COMPLETED") {
+      await notify(payout.tutor_id, { title: "Payout completed", body: "Your payout has been completed." });
+    }
+    res.json({ payout: serializePayout(updated) });
   } catch (err) {
     next(err);
   }

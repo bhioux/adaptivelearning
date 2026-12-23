@@ -79,4 +79,15 @@ export async function startScheduler(): Promise<void> {
   } catch (err) {
     logger.warn({ err }, "scheduler: failed to schedule news ingest");
   }
+  try {
+    await queues.payouts.add("payout-run", {}, {
+      jobId: "payout-run-recurring",
+      repeat: { pattern: "0 6 * * 1" },
+      attempts: 3,
+      backoff: { type: "exponential", delay: 5000 },
+    });
+    logger.info("scheduler: weekly payout run scheduled");
+  } catch (err) {
+    logger.warn({ err }, "scheduler: failed to schedule payout run");
+  }
 }

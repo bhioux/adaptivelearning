@@ -68,6 +68,11 @@ export interface TutorWorkLog {
   ratePerHour: number;
   verified: boolean;
   payoutStatus: string;
+  createdAt: string;
+}
+
+export interface WorkLogResponse extends TutorWorkLog {
+  createdAt: string;
 }
 
 export interface Course {
@@ -176,9 +181,12 @@ export interface Payout {
   amount: number;
   method: string;
   status: string;
+  createdAt: string;
   issuedAt: string | null;
   completedAt: string | null;
 }
+
+export type PayoutPatchResponse = Payout;
 
 export interface ScormXapiRecord {
   id: string;
