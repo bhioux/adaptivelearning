@@ -284,3 +284,47 @@ export interface ClassEnrollmentResponse {
     displayName: string | null;
   };
 }
+
+export interface LessonProgress {
+  lessonId: string;
+  completedAt: string;
+}
+
+export interface LessonCompletionResponse {
+  lessonId: string;
+  completedAt: string;
+  firstCompletion: boolean;
+}
+
+export interface CertificateResult {
+  complete: true;
+  certificateId: string;
+  courseId: string;
+  userId: string;
+  issuedAt: string;
+}
+
+export interface CertificateIncomplete {
+  complete: false;
+  completedLessons: number;
+  totalLessons: number;
+}
+
+export type CertificateResponse = CertificateResult | CertificateIncomplete;
+
+export interface VideoUploadResponse {
+  moduleId: string;
+  videoGuid: string;
+  uploadUrl: string;
+}
+
+export interface ProgressResponse {
+  progress: Array<{
+    submissionId: string;
+    lessonId: string;
+    score: number | null;
+    status: string;
+    submittedAt: string | null;
+  }>;
+  completions: LessonProgress[];
+}

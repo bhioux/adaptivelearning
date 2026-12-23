@@ -35,6 +35,9 @@ export interface ParsedEnv {
   RESEND_API_KEY: string | undefined;
   APP_URL: string;
   CRON_WEBHOOK_SECRET: string;
+  CLOUDINARY_CLOUD_NAME: string | undefined;
+  CLOUDINARY_API_KEY: string | undefined;
+  CLOUDINARY_API_SECRET: string | undefined;
 }
 
 const required = (input: Record<string, string | undefined>, name: string): string => {
@@ -86,6 +89,9 @@ export function parseEnv(input: Record<string, string | undefined>): ParsedEnv {
     RESEND_API_KEY: input.RESEND_API_KEY,
     APP_URL: input.APP_URL ?? "http://localhost:5173",
     CRON_WEBHOOK_SECRET: input.CRON_WEBHOOK_SECRET ?? "dev-cron-secret",
+    CLOUDINARY_CLOUD_NAME: input.CLOUDINARY_CLOUD_NAME,
+    CLOUDINARY_API_KEY: input.CLOUDINARY_API_KEY,
+    CLOUDINARY_API_SECRET: input.CLOUDINARY_API_SECRET,
   };
 }
 

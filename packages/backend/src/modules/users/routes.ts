@@ -2,6 +2,8 @@ import { Router, type Request, type Response, type NextFunction } from "express"
 import { randomUUID } from "node:crypto";
 import bcrypt from "bcryptjs";
 import { z } from "zod";
+import multer from "multer";
+import { v2 as cloudinary } from "cloudinary";
 import type { UserView } from "@al/shared";
 import { prisma } from "../../db/prisma";
 import { badRequest, conflict, notFound, unauthorized } from "../../errors/AppError";
@@ -17,6 +19,8 @@ import { redisSet, redisGet, redisDel } from "../../lib/redis";
 import { env } from "../../config/env";
 
 export const usersRouter: Router = Router();
+
+const upload = multer({ storage: multer.memoryStorage(), limits: { fileSize: 5 * 1024 * 1024 } });
 
 // ---------------------------------------------------------------------------
 // Schemas
@@ -472,6 +476,36 @@ usersRouter.delete("/users/:id", sessionAuth, requireRoles("ADMIN"), async (req:
     await prisma.users.delete({ where: { id } });
     await logAudit(req, "user.delete", "user", id);
     res.status(204).send("");
+  } catch (err) {
+    next(err);
+  }
+});
+
+usersRouter.post("/users/me/avatar", sessionAuth, upload.single("avatar"), async (req: AuthedRequest, res: Response, next: NextFunction) => {
+  try {
+    const { CLOUDINARY_CLOUD_NAME, CLOUDINARY_API_KEY, CLOUDINARY_API_SECRET } = env;
+    if (!CLOUDINARY_CLOUD_NAME || !CLOUDINARY_API_KEY || !CLOUDINARY_API_SECRET) {
+      return res.status(501).json({ error: { code: "NOT_IMPLEMENTED", message: "Cloudinary not configured" } });
+    }
+    if (!req.file) return next(badRequest("No avatar file provided"));
+
+    cloudinary.config({ cloud_name: CLOUDINARY_CLOUD_NAME, api_key: CLOUDINARY_API_KEY, api_secret: CLOUDINARY_API_SECRET });
+
+    const uploadResult = await new Promise<{ secure_url: string }>((resolve, reject) => {
+      cloudinary.uploader.upload_stream(
+        { folder: "avatars", resource_type: "image", transformation: [{ width: 256, height: 256, crop: "fill" }] },
+        (error, result) => {
+          if (error || !result) return reject(error ?? new Error("Upload failed"));
+          resolve(result as { secure_url: string });
+        },
+      ).end(req.file!.buffer);
+    });
+
+    const updated = await prisma.users.update({
+      where: { id: req.user!.id },
+      data: { avatar_url: uploadResult.secure_url },
+    });
+    res.json(serializeUser(updated));
   } catch (err) {
     next(err);
   }

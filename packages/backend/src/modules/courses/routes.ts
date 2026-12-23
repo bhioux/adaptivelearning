@@ -6,6 +6,7 @@ import { sessionAuth, requireRoles, type AuthedRequest } from "../../middleware/
 import { signPlaybackUrl } from "../../lib/video";
 import { emitXapi } from "../../lib/xapi";
 import { notify } from "../../lib/notify";
+import { env } from "../../config/env";
 import type { SubmissionGradeResponse } from "@al/shared";
 
 export const coursesRouter: Router = Router();
@@ -241,6 +242,7 @@ coursesRouter.get("/progress", requireRoles("STUDENT", "TUTOR", "PARENT", "ADMIN
   try {
     const userId = req.user!.id;
     const submissions = await prisma.submissions.findMany({ where: { student_id: userId }, orderBy: { submitted_at: "desc" }, take: 50 });
+    const completions = await prisma.lesson_progress.findMany({ where: { user_id: userId }, orderBy: { completed_at: "desc" } });
     res.json({
       progress: submissions.map((s) => ({
         submissionId: s.id,
@@ -249,7 +251,34 @@ coursesRouter.get("/progress", requireRoles("STUDENT", "TUTOR", "PARENT", "ADMIN
         status: s.status,
         submittedAt: s.submitted_at ? s.submitted_at.toISOString() : null,
       })),
+      completions: completions.map((c) => ({ lessonId: c.lesson_id, completedAt: c.completed_at.toISOString() })),
     });
+  } catch (err) {
+    next(err);
+  }
+});
+
+coursesRouter.post("/progress/complete", requireRoles("STUDENT"), async (req: AuthedRequest, res: Response, next: NextFunction) => {
+  try {
+    const parsed = z.object({
+      lessonId: z.string().min(1),
+      secondsSpent: z.number().int().min(0).optional(),
+    }).safeParse(req.body);
+    if (!parsed.success) return next(badRequest("Invalid request body", parsed.error.issues));
+    const userId = req.user!.id;
+    const lesson = await prisma.lessons.findUnique({ where: { id: parsed.data.lessonId } });
+    if (!lesson) throw notFound("Lesson not found");
+    const existing = await prisma.lesson_progress.findUnique({
+      where: { user_id_lesson_id: { user_id: userId, lesson_id: lesson.id } },
+    });
+    const row = await prisma.lesson_progress.upsert({
+      where: { user_id_lesson_id: { user_id: userId, lesson_id: lesson.id } },
+      update: { seconds_spent: parsed.data.secondsSpent ?? null },
+      create: { user_id: userId, lesson_id: lesson.id, seconds_spent: parsed.data.secondsSpent ?? null },
+    });
+    const firstCompletion = !existing;
+    await emitXapi(userId, "completed", `/lessons/${lesson.id}`, { lessonId: lesson.id });
+    res.json({ lessonId: lesson.id, completedAt: row.completed_at.toISOString(), firstCompletion });
   } catch (err) {
     next(err);
   }
@@ -484,17 +513,70 @@ coursesRouter.delete("/items/:id", requireRoles("ADMIN"), async (req: AuthedRequ
 });
 
 // ---------------------------------------------------------------------------
-// Certificates (Phase 4 placeholder)
+// Certificates
 // ---------------------------------------------------------------------------
 
 coursesRouter.get("/certificates/:courseId/:userId", requireRoles("ADMIN", "TUTOR", "STUDENT", "PARENT"), async (req: AuthedRequest, res: Response, next: NextFunction) => {
   try {
-    // Only allow users to view their own certificates unless ADMIN/TUTOR
-    if (req.user!.role !== "ADMIN" && req.user!.role !== "TUTOR" && req.user!.id !== req.params.userId) {
-      throw notFound("Certificate not found");
+    const { courseId, userId } = req.params;
+    if (req.user!.role === "STUDENT" && req.params.userId !== req.user!.id) {
+      throw forbidden("You can only view your own certificate");
     }
-    // Phase 4: certificate generation logic
-    res.status(501).json({ error: { code: "NOT_IMPLEMENTED", message: "Certificate generation will be implemented in Phase 4" } });
+    const modules = await prisma.modules.findMany({ where: { course_id: courseId } });
+    const moduleIds = modules.map((m) => m.id);
+    const lessons = await prisma.lessons.findMany({ where: { module_id: { in: moduleIds } } });
+    const lessonIds = lessons.map((l) => l.id);
+    const progress = await prisma.lesson_progress.findMany({ where: { user_id: userId, lesson_id: { in: lessonIds } } });
+    if (progress.length >= lessons.length && lessons.length > 0) {
+      const cert = await prisma.certificates.upsert({
+        where: { user_id_course_id: { user_id: userId, course_id: courseId } },
+        update: {},
+        create: { user_id: userId, course_id: courseId },
+      });
+      return res.json({ certificateId: cert.id, courseId, userId, issuedAt: cert.issued_at.toISOString(), complete: true });
+    }
+    return res.json({ complete: false, completedLessons: progress.length, totalLessons: lessons.length });
+  } catch (err) {
+    next(err);
+  }
+});
+
+// ---------------------------------------------------------------------------
+// Bunny video upload
+// ---------------------------------------------------------------------------
+
+coursesRouter.post("/modules/:id/video", requireRoles("ADMIN"), async (req: AuthedRequest, res: Response, next: NextFunction) => {
+  try {
+    const parsed = z.object({ title: z.string().trim().min(1).max(200) }).safeParse(req.body);
+    if (!parsed.success) return next(badRequest("Invalid request body", parsed.error.issues));
+
+    const { VIDEO_PROVIDER, BUNNY_LIBRARY_ID, BUNNY_API_KEY } = env;
+    if (VIDEO_PROVIDER !== "bunny" || !BUNNY_LIBRARY_ID || !BUNNY_API_KEY) {
+      return res.status(501).json({ error: { code: "NOT_IMPLEMENTED", message: "Bunny Stream not configured. Set VIDEO_PROVIDER=bunny, BUNNY_LIBRARY_ID, BUNNY_API_KEY." } });
+    }
+
+    const mod = await prisma.modules.findUnique({ where: { id: req.params.id } });
+    if (!mod) throw notFound("Module not found");
+
+    const bunnyRes = await fetch(`https://video.bunnycdn.com/library/${BUNNY_LIBRARY_ID}/videos`, {
+      method: "POST",
+      headers: { "AccessKey": BUNNY_API_KEY, "Content-Type": "application/json", "Accept": "application/json" },
+      body: JSON.stringify({ title: parsed.data.title }),
+    });
+    if (!bunnyRes.ok) {
+      const txt = await bunnyRes.text();
+      return res.status(502).json({ error: { code: "UPSTREAM_ERROR", message: `Bunny API error: ${txt}` } });
+    }
+    const bunnyData = await bunnyRes.json() as { guid: string };
+    const guid = bunnyData.guid;
+
+    await prisma.modules.update({ where: { id: mod.id }, data: { video_url: guid } });
+
+    res.json({
+      moduleId: mod.id,
+      videoGuid: guid,
+      uploadUrl: `https://video.bunnycdn.com/library/${BUNNY_LIBRARY_ID}/videos/${guid}`,
+    });
   } catch (err) {
     next(err);
   }

@@ -1,3 +1,4 @@
+// TODO: run pnpm --filter @al/backend db:push
 // Adaptive Learning Platform — production schema.
 // Mirrors the documented domain (doc.md) plus production additions:
 // refresh_tokens (JWT rotation), audit_logs (admin trail), class_enrollments
@@ -47,6 +48,8 @@ model users {
   proctoring_sessions  proctoring_sessions[]
   notifications       notifications[]
   notification_prefs  notification_prefs[]
+  lesson_progress     lesson_progress[]
+  certificates        certificates[]
 }
 
 model email_verification_tokens {
@@ -175,6 +178,7 @@ model courses {
   modules       modules[]
   parent_course  courses?  @relation("parentCourse", fields: [parent_course_id], references: [id])
   child_courses  courses[] @relation("parentCourse")
+  certificates   certificates[]
 }
 
 model modules {
@@ -204,6 +208,7 @@ model lessons {
   module          modules         @relation(fields: [module_id], references: [id])
   assessments     assessments[]
   submissions     submissions[]
+  lesson_progress lesson_progress[]
 }
 
 model assessments {
@@ -387,4 +392,27 @@ model notification_prefs {
   updated_at DateTime @updatedAt @map("updated_at")
 
   user users @relation(fields: [user_id], references: [id])
+}
+
+model lesson_progress {
+  id           String   @id @default(uuid())
+  user_id      String   @map("user_id")
+  lesson_id    String   @map("lesson_id")
+  completed_at DateTime @default(now())
+  seconds_spent Int?    @map("seconds_spent")
+  user         users    @relation(fields: [user_id], references: [id])
+  lesson       lessons  @relation(fields: [lesson_id], references: [id])
+  @@unique([user_id, lesson_id])
+  @@index([user_id])
+}
+
+model certificates {
+  id          String   @id @default(uuid())
+  user_id     String   @map("user_id")
+  course_id   String   @map("course_id")
+  issued_at   DateTime @default(now())
+  cert_url    String?  @map("cert_url")
+  user        users    @relation(fields: [user_id], references: [id])
+  course      courses  @relation(fields: [course_id], references: [id])
+  @@unique([user_id, course_id])
 }
