@@ -9,6 +9,11 @@ import { useApiQuery } from "../../hooks/useApi";
 import { Spinner } from "../../components/ui";
 import type { Lesson } from "@al/shared";
 
+interface ProgressResponse {
+  progress: unknown[];
+  completions: Array<{ lessonId: string; completedAt: string }>;
+}
+
 interface LessonSidebarProps {
   courseId: string;
   selectedLessonId: string | null;
@@ -18,6 +23,9 @@ interface LessonSidebarProps {
 export function LessonSidebar({ courseId, selectedLessonId, onSelectLesson }: LessonSidebarProps) {
   const modules = useCourseModules(courseId);
   const [expandedModules, setExpandedModules] = useState<Set<string>>(new Set());
+
+  const progressData = useApiQuery<ProgressResponse>(['progress'], '/api/v1/progress');
+  const completedIds = new Set((progressData.data?.completions ?? []).map(c => c.lessonId));
 
   const toggleModule = (moduleId: string) => {
     setExpandedModules((prev) => {
@@ -65,6 +73,7 @@ export function LessonSidebar({ courseId, selectedLessonId, onSelectLesson }: Le
               moduleId={mod.id}
               selectedLessonId={selectedLessonId}
               onSelectLesson={onSelectLesson}
+              completedIds={completedIds}
             />
           )}
         </div>
@@ -77,10 +86,12 @@ function ModuleLessons({
   moduleId,
   selectedLessonId,
   onSelectLesson,
+  completedIds,
 }: {
   moduleId: string;
   selectedLessonId: string | null;
   onSelectLesson: (lessonId: string) => void;
+  completedIds: Set<string>;
 }) {
   const lessons = useApiQuery<Lesson[]>(
     ["modules", moduleId, "lessons"],
@@ -107,6 +118,7 @@ function ModuleLessons({
     <ul className="ml-3 mt-1 space-y-0.5">
       {lessons.data.map((lesson) => {
         const isActive = lesson.id === selectedLessonId;
+        const isCompleted = completedIds.has(lesson.id);
         return (
           <li key={lesson.id}>
             <button
@@ -118,7 +130,13 @@ function ModuleLessons({
                   : "text-text-muted hover:text-text hover:bg-surface-2"
               )}
             >
-              <span className="w-4 text-success">{isActive ? "✓" : ""}</span>
+              <span className="w-4">
+                {isCompleted ? (
+                  <span className="text-success">✓</span>
+                ) : isActive && !isCompleted ? (
+                  <span className="text-primary">▶</span>
+                ) : null}
+              </span>
               {lesson.title}
             </button>
           </li>

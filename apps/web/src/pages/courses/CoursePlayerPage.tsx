@@ -11,8 +11,8 @@ import { Card, CardHeader, CardBody, Spinner, Button } from "../../components/ui
 import { useLessonDetail } from "../../hooks/useCourseData";
 import { useApiQuery } from "../../hooks/useApi";
 import { useAuth } from "../../hooks/useAuth";
-import { api } from "../../lib/api";
-import type { Item } from "@al/shared";
+import { api, AppError } from "../../lib/api";
+import type { Item, CertificateResponse } from "@al/shared";
 
 interface LessonVideoResponse {
   url?: string;
@@ -21,30 +21,62 @@ interface LessonVideoResponse {
 
 interface AdaptiveNextResponse {
   item: Item | null;
-  done?: boolean;
+  mastery: boolean;
+  ability: number;
+  lessonId: string;
 }
 
-function QuizSection({ lessonId }: { lessonId: string }) {
+interface SessionItem {
+  itemId: string;
+  correct: boolean;
+}
+
+function QuizSection({ lessonId, courseId }: { lessonId: string; courseId: string }) {
   const { user } = useAuth();
+
+  const [sessionItems, setSessionItems] = useState<SessionItem[]>([]);
   const [currentItem, setCurrentItem] = useState<Item | null>(null);
   const [selectedAnswer, setSelectedAnswer] = useState<string | null>(null);
   const [feedback, setFeedback] = useState<string | null>(null);
-  const [done, setDone] = useState(false);
+  const [quizDone, setQuizDone] = useState(false);
   const [loading, setLoading] = useState(false);
   const [started, setStarted] = useState(false);
+  const [showCertButton, setShowCertButton] = useState(false);
+  const [certResult, setCertResult] = useState<CertificateResponse | null>(null);
+  const [certLoading, setCertLoading] = useState(false);
 
-  const fetchNextItem = async () => {
+  const handleQuizComplete = async (items: SessionItem[]) => {
+    setQuizDone(true);
+    try {
+      await api.post("/api/v1/progress", {
+        lessonId,
+        answers: items,
+        intendedDifficulty: 1,
+      });
+    } catch {
+      // Non-fatal
+    }
+    try {
+      await api.post("/api/v1/progress/complete", { lessonId });
+    } catch {
+      // Non-fatal
+    }
+    setShowCertButton(true);
+  };
+
+  const handleStartQuiz = async () => {
+    setStarted(true);
+    setSessionItems([]);
     setLoading(true);
     setSelectedAnswer(null);
     setFeedback(null);
     try {
       const res = await api.post<AdaptiveNextResponse>("/api/v1/adaptive/next", {
         lessonId,
-        userId: user?.id,
+        answeredItemIds: [],
       });
-      if (res.done || !res.item) {
-        setDone(true);
-        setCurrentItem(null);
+      if (!res.item) {
+        setQuizDone(true);
       } else {
         setCurrentItem(res.item);
       }
@@ -55,30 +87,60 @@ function QuizSection({ lessonId }: { lessonId: string }) {
     }
   };
 
-  const handleAnswer = async (answer: string) => {
-    if (!currentItem) return;
+  const handleAnswerSelect = (answer: string) => {
+    if (!currentItem || selectedAnswer !== null) return;
+    const correct = currentItem.correctAnswer.map(String).includes(answer);
     setSelectedAnswer(answer);
-    const isCorrect = currentItem.correctAnswer.includes(answer);
-    setFeedback(isCorrect ? "Correct!" : `Incorrect. ${currentItem.explanation ?? ""}`);
+    setFeedback(correct ? "Correct!" : `Incorrect. ${currentItem.explanation ?? ""}`);
+    setSessionItems((prev) => [...prev, { itemId: currentItem.id, correct }]);
+  };
 
-    // Post progress
+  const handleNextQuestion = async () => {
+    const updatedItems = sessionItems; // already updated by handleAnswerSelect
+    if (updatedItems.length >= 10) {
+      await handleQuizComplete(updatedItems);
+      return;
+    }
+    setLoading(true);
+    setSelectedAnswer(null);
+    setFeedback(null);
     try {
-      await api.post("/api/v1/progress", {
+      const res = await api.post<AdaptiveNextResponse>("/api/v1/adaptive/next", {
         lessonId,
-        answers: [{ itemId: currentItem.id, answer }],
-        score: isCorrect ? currentItem.points : 0,
+        answeredItemIds: updatedItems.map((i) => i.itemId),
       });
+      if (!res.item) {
+        await handleQuizComplete(updatedItems);
+      } else {
+        setCurrentItem(res.item);
+      }
     } catch {
-      // Non-fatal — keep going
+      setFeedback("Failed to load next question.");
+    } finally {
+      setLoading(false);
+    }
+  };
+
+  const handleGetCertificate = async () => {
+    if (!user) return;
+    setCertLoading(true);
+    try {
+      const res = await api.get<CertificateResponse>(
+        `/api/v1/certificates/${courseId}/${user.id}`
+      );
+      setCertResult(res);
+    } catch (err) {
+      const message = err instanceof AppError ? err.message : "Failed to fetch certificate.";
+      setFeedback(message);
+    } finally {
+      setCertLoading(false);
     }
   };
 
   if (!started) {
     return (
       <div className="mt-6">
-        <Button onClick={() => { setStarted(true); fetchNextItem(); }}>
-          Start Quiz
-        </Button>
+        <Button onClick={handleStartQuiz}>Start Quiz</Button>
       </div>
     );
   }
@@ -91,10 +153,34 @@ function QuizSection({ lessonId }: { lessonId: string }) {
     );
   }
 
-  if (done) {
+  if (quizDone) {
     return (
-      <div className="mt-6 p-4 rounded-lg bg-surface-2 text-success text-body-sm font-medium">
-        Quiz complete! Great work.
+      <div className="mt-6 flex flex-col gap-4">
+        <div className="p-4 rounded-lg bg-surface-2 text-success text-body-sm font-medium">
+          Quiz complete! Great work.
+        </div>
+        {showCertButton && !certResult && (
+          <Button onClick={handleGetCertificate} disabled={certLoading}>
+            {certLoading ? "Loading..." : "Get Certificate"}
+          </Button>
+        )}
+        {certResult && (
+          <div className="p-4 rounded-lg bg-surface-2 text-body-sm">
+            {certResult.complete ? (
+              <>
+                <p className="text-success font-semibold">🎓 Certificate earned!</p>
+                <p className="text-text-muted mt-1">
+                  Certificate ID:{" "}
+                  <span className="font-mono text-text">{certResult.certificateId}</span>
+                </p>
+              </>
+            ) : (
+              <p className="text-text-muted">
+                {certResult.completedLessons}/{certResult.totalLessons} lessons complete
+              </p>
+            )}
+          </div>
+        )}
       </div>
     );
   }
@@ -119,7 +205,7 @@ function QuizSection({ lessonId }: { lessonId: string }) {
             return (
               <li key={idx}>
                 <button
-                  onClick={() => handleAnswer(optStr)}
+                  onClick={() => handleAnswerSelect(optStr)}
                   disabled={!!selectedAnswer}
                   className={`w-full text-left px-4 py-2 rounded-md border text-body-sm transition-colors ${
                     selectedAnswer === optStr
@@ -145,7 +231,7 @@ function QuizSection({ lessonId }: { lessonId: string }) {
           </div>
         )}
         {selectedAnswer && (
-          <Button size="sm" onClick={fetchNextItem}>
+          <Button size="sm" onClick={handleNextQuestion}>
             Next question
           </Button>
         )}
@@ -154,7 +240,7 @@ function QuizSection({ lessonId }: { lessonId: string }) {
   );
 }
 
-function LessonContent({ lessonId }: { lessonId: string }) {
+function LessonContent({ lessonId, courseId }: { lessonId: string; courseId: string }) {
   const lesson = useLessonDetail(lessonId);
   const videoData = useApiQuery<LessonVideoResponse>(
     ["lessons", lessonId, "video"],
@@ -181,7 +267,7 @@ function LessonContent({ lessonId }: { lessonId: string }) {
     <div>
       <h2 className="text-heading-md font-bold text-text mb-4">{lesson.data.title}</h2>
       <VideoPlayer src={signedUrl} title={lesson.data.title} />
-      <QuizSection lessonId={lessonId} />
+      <QuizSection lessonId={lessonId} courseId={courseId} />
     </div>
   );
 }
@@ -209,7 +295,7 @@ export function CoursePlayerPage() {
       }
     >
       {selectedLessonId ? (
-        <LessonContent lessonId={selectedLessonId} />
+        <LessonContent lessonId={selectedLessonId} courseId={courseId} />
       ) : (
         <div className="flex flex-col items-center justify-center py-16 text-center">
           <p className="text-heading-sm font-semibold text-text mb-2">Select a lesson to begin</p>

@@ -24,7 +24,7 @@ interface ClassItem {
   arms?: ClassArm[];
 }
 
-type Tab = "users" | "classes" | "audit" | "worklogs";
+type Tab = "users" | "classes" | "audit" | "worklogs" | "content";
 
 export function AdminDashboard() {
   const [activeTab, setActiveTab] = useState<Tab>("users");
@@ -42,6 +42,12 @@ export function AdminDashboard() {
   const workLogs = useApiQuery<TutorWorkLog[]>(["billing", "work-logs"], "/api/v1/billing/work-logs", {
     enabled: activeTab === "worklogs",
   });
+
+  const [videoModuleId, setVideoModuleId] = useState('');
+  const [videoTitle, setVideoTitle] = useState('');
+  const [videoResult, setVideoResult] = useState<{ videoGuid: string; uploadUrl: string } | null>(null);
+  const [videoError, setVideoError] = useState('');
+  const [videoLoading, setVideoLoading] = useState(false);
 
   const [deletingId, setDeletingId] = useState<string | null>(null);
   const [verifyingId, setVerifyingId] = useState<string | null>(null);
@@ -76,11 +82,30 @@ export function AdminDashboard() {
     }
   };
 
+  const handleAttachVideo = async () => {
+    if (!videoModuleId.trim() || !videoTitle.trim()) return;
+    setVideoLoading(true);
+    setVideoError('');
+    setVideoResult(null);
+    try {
+      const result = await api.post<{ moduleId: string; videoGuid: string; uploadUrl: string }>(
+        `/api/v1/modules/${videoModuleId.trim()}/video`,
+        { title: videoTitle.trim() }
+      );
+      setVideoResult({ videoGuid: result.videoGuid, uploadUrl: result.uploadUrl });
+    } catch (err) {
+      setVideoError(err instanceof AppError ? err.message : 'Failed to attach video.');
+    } finally {
+      setVideoLoading(false);
+    }
+  };
+
   const tabs: { key: Tab; label: string }[] = [
     { key: "users", label: "Users" },
     { key: "classes", label: "Classes" },
     { key: "audit", label: "Audit Log" },
     { key: "worklogs", label: "Work Logs" },
+    { key: "content", label: "Content" },
   ];
 
   return (
@@ -313,6 +338,48 @@ export function AdminDashboard() {
                     ))}
                   </tbody>
                 </table>
+              </div>
+            )}
+          </CardBody>
+        </Card>
+      )}
+      {/* Content Tab */}
+      {activeTab === 'content' && (
+        <Card>
+          <CardHeader>
+            <h2 className="text-heading-sm font-semibold text-text">Attach Bunny Video to Module</h2>
+          </CardHeader>
+          <CardBody className="flex flex-col gap-4">
+            <div className="flex flex-col gap-2">
+              <label className="text-body-sm text-text-muted">Module ID</label>
+              <input
+                className="border border-border-subtle rounded-md px-3 py-2 text-body-sm bg-surface text-text"
+                placeholder="Paste module UUID"
+                value={videoModuleId}
+                onChange={e => setVideoModuleId(e.target.value)}
+              />
+            </div>
+            <div className="flex flex-col gap-2">
+              <label className="text-body-sm text-text-muted">Video Title</label>
+              <input
+                className="border border-border-subtle rounded-md px-3 py-2 text-body-sm bg-surface text-text"
+                placeholder="Video title in Bunny Stream"
+                value={videoTitle}
+                onChange={e => setVideoTitle(e.target.value)}
+              />
+            </div>
+            <Button onClick={handleAttachVideo} disabled={videoLoading || !videoModuleId.trim() || !videoTitle.trim()}>
+              {videoLoading ? 'Attaching...' : 'Attach Video'}
+            </Button>
+            {videoError && (
+              <div className="p-3 rounded-md bg-[rgba(220,53,69,0.12)] text-danger text-body-sm">{videoError}</div>
+            )}
+            {videoResult && (
+              <div className="p-3 rounded-md bg-surface-2 text-body-sm">
+                <p className="text-success font-medium">Video attached!</p>
+                <p className="text-text-muted mt-1">GUID: <span className="font-mono text-text">{videoResult.videoGuid}</span></p>
+                <p className="text-text-muted mt-1">Upload URL: <span className="font-mono text-text break-all">{videoResult.uploadUrl}</span></p>
+                <p className="text-text-muted mt-2 text-caption">Use a TUS client or PUT to the upload URL with your video file and <code>AccessKey</code> header.</p>
               </div>
             )}
           </CardBody>
