@@ -84,6 +84,12 @@ function QuizSection({ lessonId, courseId }: { lessonId: string; courseId: strin
       document.removeEventListener("visibilitychange", handleVisibilityChange);
       window.removeEventListener("blur", handleBlur);
       document.removeEventListener("fullscreenchange", handleFullscreenChange);
+      // End session on unmount (best-effort — mirrors the quiz complete path)
+      const id = proctoringSessionIdRef.current;
+      if (id) {
+        api.post(`/api/v1/proctoring/sessions/${id}/end`, {}).catch(() => {});
+        proctoringSessionIdRef.current = null;
+      }
     };
   }, [started, user?.role, lessonId]);
 

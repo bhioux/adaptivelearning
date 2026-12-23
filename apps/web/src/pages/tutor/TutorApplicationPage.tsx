@@ -2,7 +2,7 @@
  * TutorApplicationPage — 5-step wizard for tutors to apply.
  */
 
-import { useState } from "react";
+import { useState, useEffect } from "react";
 import { Card, CardHeader, CardBody, Button, Spinner } from "../../components/ui";
 import { api } from "../../lib/api";
 
@@ -35,6 +35,16 @@ export function TutorApplicationPage() {
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [applicationStatus, setApplicationStatus] = useState<ApplicationStatus | null>(null);
+
+  // Load existing application on mount so returning tutors see their current status
+  useEffect(() => {
+    api
+      .get<ApplicationStatus>("/api/v1/tutor/application")
+      .then((result) => setApplicationStatus(result))
+      .catch(() => {
+        // 404 means no application yet — stay on wizard
+      });
+  }, []);
 
   const toggleSubject = (subject: string) => {
     setSubjects((prev) =>

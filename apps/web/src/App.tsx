@@ -123,6 +123,10 @@ function AppContent() {
             <Route path="/live/:sessionId" element={<LiveClassPage />} />
             <Route path="/notifications/prefs" element={<NotificationPrefsPage />} />
             <Route path="/feed" element={<FeedPage />} />
+          </Route>
+
+          {/* Tutor-only routes */}
+          <Route element={<ProtectedRoute roles={["TUTOR"]} />}>
             <Route path="/tutor/apply" element={<TutorApplicationPage />} />
           </Route>
 

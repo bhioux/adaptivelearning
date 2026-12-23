@@ -265,15 +265,38 @@ describe("PATCH /tutor/applications/:id — requires ADMIN role", () => {
 });
 
 // ---------------------------------------------------------------------------
-// 5. GET /proctoring/sessions returns 401 for unauthenticated
+// 5. GET /proctoring/sessions RBAC — TUTOR with no arms gets [], STUDENT gets 403
 // ---------------------------------------------------------------------------
 
-describe("GET /proctoring/sessions — requires authentication", () => {
-  it("returns 401 when no user is present (unauthenticated)", async () => {
+describe("GET /proctoring/sessions — RBAC", () => {
+  it("returns 200 with an empty array when TUTOR has no enrolled arms", async () => {
     vi.resetModules();
-    const mod = await import("../src/modules/proctoring/routes");
 
-    // sessionAuth is applied at the router level; find the route's requireRoles middleware
+    vi.mock("../src/db/prisma", () => ({
+      prisma: {
+        tutor_applications: {
+          upsert: vi.fn(),
+          findUnique: vi.fn(),
+          findMany: vi.fn(),
+          count: vi.fn(),
+          update: vi.fn(),
+        },
+        users: { findMany: vi.fn(), findUnique: vi.fn() },
+        notifications: { create: vi.fn() },
+        audit_logs: { create: vi.fn() },
+        class_arms: { findMany: vi.fn().mockResolvedValue([]) },
+        class_enrollments: { findMany: vi.fn().mockResolvedValue([]) },
+        proctoring_sessions: { findMany: vi.fn().mockResolvedValue([]) },
+        $transaction: vi.fn(),
+      },
+    }));
+
+    const mod = await import("../src/modules/proctoring/routes");
+    const { prisma } = await import("../src/db/prisma");
+
+    // Ensure class_arms returns empty so the handler short-circuits to []
+    vi.mocked(prisma.class_arms.findMany).mockResolvedValue([]);
+
     const r = mod.proctoringRouter as unknown as {
       stack: Array<{
         route?: {
@@ -281,31 +304,57 @@ describe("GET /proctoring/sessions — requires authentication", () => {
           methods: Record<string, boolean>;
           stack: Array<{ handle: (...args: unknown[]) => unknown }>;
         };
-        handle?: (...args: unknown[]) => unknown;
       }>;
     };
-
-    // The router-level sessionAuth middleware is the first entry in the stack
-    const sessionAuthLayer = r.stack.find((l) => !l.route && typeof l.handle === "function");
-    expect(sessionAuthLayer).toBeDefined();
+    const layer = r.stack.find(
+      (l) => l.route?.path === "/proctoring/sessions" && l.route?.methods?.get,
+    );
+    expect(layer).toBeDefined();
+    const handler = layer!.route!.stack[layer!.route!.stack.length - 1].handle;
 
     const req = {
-      headers: {},
-      // no user set — simulates unauthenticated request
+      user: { id: "tutor-1", role: "TUTOR", email: "tutor@test.com" },
+      query: {},
     };
+    const res = makeRes();
+    const next = vi.fn();
+
+    await handler(req, res, next);
+
+    expect(res.json).toHaveBeenCalledWith([]);
+    expect(next).not.toHaveBeenCalled();
+  });
+
+  it("returns 403 when called by a STUDENT", async () => {
+    vi.resetModules();
+    const mod = await import("../src/modules/proctoring/routes");
+
+    const r = mod.proctoringRouter as unknown as {
+      stack: Array<{
+        route?: {
+          path: string;
+          methods: Record<string, boolean>;
+          stack: Array<{ handle: (...args: unknown[]) => unknown }>;
+        };
+      }>;
+    };
+    const layer = r.stack.find(
+      (l) => l.route?.path === "/proctoring/sessions" && l.route?.methods?.get,
+    );
+    expect(layer).toBeDefined();
+
+    // requireRoles is the second-to-last handler in the route stack
+    const handlers = layer!.route!.stack;
+    const requireRolesHandler = handlers[handlers.length - 2].handle;
+
+    const req = { user: { id: "student-1", role: "STUDENT", email: "s@test.com" } };
     const res = makeRes();
     let caughtError: unknown = null;
     const next = vi.fn((err?: unknown) => { caughtError = err; });
 
-    await sessionAuthLayer!.handle!(req, res, next);
+    await requireRolesHandler(req, res, next);
 
-    // sessionAuth should call next with a 401 error when no token is present
-    if (caughtError) {
-      expect((caughtError as { statusCode?: number })?.statusCode).toBe(401);
-    } else {
-      // sessionAuth called next() without error (token was not present in headers)
-      // In this case verify that req has no user attached
-      expect((req as { user?: unknown }).user).toBeUndefined();
-    }
+    expect(next).toHaveBeenCalled();
+    expect((caughtError as { statusCode?: number })?.statusCode).toBe(403);
   });
 });

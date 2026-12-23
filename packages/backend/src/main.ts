@@ -46,7 +46,7 @@ app.use("/api/v1", newsRouter);
   app.use("/api/v1", adaptiveRouter);
   app.use("/api/v1", notificationsRouter);
   app.use("/api/v1", jobsRouter);
-app.use("/api/v1", tutorRouter);
+  app.use("/api/v1", tutorRouter);
 
 app.use(errorHandler);
 
