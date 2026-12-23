@@ -1,0 +1,7 @@
+{
+  "task_id": "task-sprint7-bachs-payouts-interop",
+  "task_description": "Sprint 7: Bachs.io hosted checkout + signature-gated webhook + refunds on invoices, weekly payout-run scheduling with ISSUED/COMPLETED/FAILED transitions plus missing work-log endpoints, xAPI/SCORM grade passback exports and ADMIN course JSON export, shared types and admin/tutor web surfaces.",
+  "status": "completed",
+  "feature_order": ["FEAT-001", "FEAT-002", "FEAT-003"],
+  "blocked_reason": null
+}

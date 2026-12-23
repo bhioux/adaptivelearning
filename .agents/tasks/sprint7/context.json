@@ -1,0 +1,32 @@
+{
+  "project_type": "pnpm + Turborepo monorepo: packages/backend (Express 4 + Prisma + BullMQ REST API, CommonJS), packages/shared (types only), apps/web (React + Vite + TanStack Query), apps/mobile scaffold.",
+  "language": "TypeScript (backend CommonJS, web ESM/TSX)",
+  "build_system": "pnpm workspaces + Turborepo. Backend builds with tsc; Prisma client is generated into @prisma/client via `pnpm --filter @al/backend generate`. Web builds with vite. Do NOT add npm packages (Bachs client must use global fetch and node:crypto).",
+  "test_framework": "vitest (packages/backend, tests/*.test.ts). Tests stub env with vi.stubEnv(DATABASE_URL/REDIS_URL/JWT_*/NODE_ENV=test), vi.resetModules(), and mock ../src/db/prisma with vi.mock/vi.doMock returning vi.fn() per model method; route handlers are extracted from router.stack by path+method (see tests/tutor.test.ts findRouteHandler).",
+  "build_command": "pnpm build (root, turbo). Partial: pnpm --filter @al/backend build, pnpm --filter @al/shared build.",
+  "test_command": "pnpm --filter @al/backend test (baseline at HEAD b202293: 12 files / 53 tests passing). Single file: pnpm --filter @al/backend exec vitest run tests/<name>.test.ts.",
+  "verification_instructions": "Gates in order from repo root: 1) pnpm typecheck (zero errors), 2) pnpm lint (zero warnings, --max-warnings=0 covers packages+apps src), 3) pnpm build, 4) pnpm --filter @al/backend test (>=53, expect ~58+). After schema edits run pnpm --filter @al/backend generate; run `pnpm --filter @al/backend db:push` ONLY if DATABASE_URL is actually resolvable — otherwise skip. Final: commit with the sprint message, push to origin/master, write .agents/tasks/sprint7/summary.json {verdict, tests, notes}.",
+  "snapshot_or_generated_files": "packages/backend/node_modules/.prisma/client (from prisma generate — never committed). No generated source files are checked in.",
+  "environment_constraints": "No worktree — work directly on master at d:\\dev\\apps\\adaptivelearning and push from there. Windows/PowerShell host. Redis/Postgres are NOT available to tests — never write tests that hit a real queue or DB; mock prisma and BullMQ-touching modules are only imported for compile. The Bachs webhook route must stay unauthenticated but signature-gated. LTI launch stays a stub; no web checkout UI this sprint.",
+  "contribution_requirements": "Follow existing patterns exactly: z.object({...}).safeParse(req.body) → next(badRequest(...)) with issues; throw AppError helpers (badRequest/forbidden/notFound) so middleware/errors maps them; sessionAuth at router level + requireRoles(...) per route; logAudit(req, action, entity, entityId, metadata) from src/lib/audit.ts on admin mutations; notify(userId, {title, body}) from src/lib/notify.ts on user-visible transitions; email templates go through sendEmail in src/lib/email.ts (non-production logs and skips). Serializers map snake_case DB columns to camelCase response types from @al/shared. No new npm packages.",
+  "key_patterns": "Route file shape: export const xRouter = Router(); xRouter.use(sessionAuth); handlers are async (req: AuthedRequest, res, next) => { try {...} catch (err) { next(err) } } and re-export prisma at file bottom. Repeatable BullMQ job: queue.add(name, data, { jobId, repeat: { pattern }, attempts: 3, backoff exponential }) — copy scheduleNewsIngest in src/jobs/newsIngest.ts. HMAC verification: createHmac('sha256', secret).update(body).digest('hex'), Buffer.from(hex), timingSafeEqual — copy verifyHmac in src/modules/jobs/routes.ts. Upstream REST degrade: return null + logger.warn when env key absent (see Bunny 501 pattern in courses/routes.ts).",
+  "relevant_files": [
+    "packages/backend/src/modules/billing/routes.ts (MODIFY: checkout rewrite, invoices/:id, refunds, payouts/:id PATCH, work-logs GET/POST/PATCH-verify, new exported bachsWebhookRouter without sessionAuth)",
+    "packages/backend/src/modules/billing/payouts.ts (READ ONLY — calculateDuePayouts already aggregates verified tutor_work_logs into payouts)",
+    "packages/backend/src/lib/bachs.ts (CREATE)",
+    "packages/backend/src/lib/email.ts (MODIFY: add sendPaymentReceiptEmail)",
+    "packages/backend/src/lib/queue.ts (MODIFY: startScheduler adds weekly payouts repeatable)",
+    "packages/backend/src/jobs/payouts.ts (MODIFY: richer logging only)",
+    "packages/backend/src/modules/interop/routes.ts (MODIFY: /export/grades/:studentId, /export/scorm/:studentId, /export/courses/:id)",
+    "packages/backend/src/config/env.ts (MODIFY: BACHS_* vars replace STRIPE_*)",
+    "packages/backend/src/main.ts (MODIFY: mount raw-body Bachs webhook before express.json)",
+    "packages/backend/prisma/schema.prisma (MODIFY: invoices.checkout_id String? only)",
+    "packages/shared/src/types.ts (MODIFY: new response/export types)",
+    "apps/web/src/pages/dashboard/AdminDashboard.tsx (MODIFY: billing tab incl. refund + payout advance actions; work-log verify call must become api.patch)",
+    "apps/web/src/pages/dashboard/TutorDashboard.tsx (MODIFY: payouts list + tutor-stats field mapping)",
+    "apps/web/src/lib/api.ts (READ ONLY — api.get/post/patch helpers exist)",
+    "packages/backend/tests/billing.test.ts (CREATE), tests/bachs.test.ts (CREATE), tests/interopExport.test.ts (CREATE); tests/env.test.ts, tests/email.test.ts (EXTEND)",
+    ".env.example and packages/backend/.env.example (MODIFY: Bachs entries replace Stripe)"
+  ],
+  "directory_structure": "packages/backend/src: config/, db/prisma.ts singleton, errors/AppError.ts helpers, lib/ (audit, bachs, email, logger, notify, queue, xapi), middleware/ (auth sessionAuth+requireRoles, errors), jobs/ (index wires BullMQ workers; payouts/progressReports/newsIngest/reminders), modules/<domain>/routes.ts mounted in main.ts under /api/v1. prisma/schema.prisma holds all models (invoices, payouts, tutor_work_logs, submissions with student relation, courses/modules/lessons/assessments/items, lesson_progress, scorm_xapi_records). packages/shared/src/types.ts is the single contract file imported as @al/shared by backend and web. apps/web/src: lib/api.ts fetch client (api.get/post/put/patch/delete), hooks/useApi.ts useApiQuery<T>, pages/dashboard/{Admin,Tutor,Student,Parent}Dashboard.tsx, e2e/ Playwright specs."
+}
