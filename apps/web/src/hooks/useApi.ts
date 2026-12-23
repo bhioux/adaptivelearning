@@ -7,6 +7,7 @@ import { api, type ApiError } from "../lib/api";
 
 interface UseApiOptions {
   enabled?: boolean;
+  refetchInterval?: number | false;
 }
 
 /**
@@ -21,6 +22,7 @@ export function useApiQuery<T>(
     queryKey: key,
     queryFn: () => api.get<T>(endpoint),
     enabled: options.enabled,
+    refetchInterval: options.refetchInterval,
   });
 }
 
