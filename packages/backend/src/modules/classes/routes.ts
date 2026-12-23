@@ -50,9 +50,22 @@ const armSchema = z.object({
 
 // --- routes ---
 
-classesRouter.get("/classes", requireRoles("ADMIN", "TUTOR", "STUDENT"), async (_req: AuthedRequest, res: Response, next: NextFunction) => {
+classesRouter.get("/classes", requireRoles("ADMIN", "TUTOR", "STUDENT"), async (req: AuthedRequest, res: Response, next: NextFunction) => {
   try {
-    const classes = await prisma.classes.findMany({ include: { class_arms: { orderBy: { arm_name: "asc" } } }, orderBy: { name: "asc" } });
+    // ?tutorId= filters to classes that have at least one arm assigned to that tutor.
+    // Tutors may only filter by their own id; ADMINs may filter by any id.
+    const tutorIdParam = typeof req.query.tutorId === "string" ? req.query.tutorId : undefined;
+    if (tutorIdParam && req.user!.role === "TUTOR" && tutorIdParam !== req.user!.id) {
+      return res.json({ classes: [] }); // silently return empty rather than leaking other tutors' info
+    }
+    const where = tutorIdParam
+      ? { class_arms: { some: { assigned_tutor_id: tutorIdParam } } }
+      : undefined;
+    const classes = await prisma.classes.findMany({
+      where,
+      include: { class_arms: { orderBy: { arm_name: "asc" } } },
+      orderBy: { name: "asc" },
+    });
     res.json({ classes: classes.map((c) => ({ ...classToResponse(c), class_arms: c.class_arms.map(armToResponse) })) });
   } catch (err) {
     next(err);

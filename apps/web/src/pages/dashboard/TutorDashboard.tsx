@@ -7,17 +7,10 @@ import { Card, CardHeader, CardBody, Spinner } from "../../components/ui";
 import { useApiQuery } from "../../hooks/useApi";
 import { useAuth } from "../../hooks/useAuth";
 
-interface ClassArm {
-  id: string;
-  assignedTutorId: string | null;
-}
-
 interface ClassItem {
   id: string;
   title?: string;
   name?: string;
-  classArm?: ClassArm;
-  arms?: ClassArm[];
 }
 
 interface PendingSubmission {
@@ -36,7 +29,12 @@ interface TutorStats {
 export function TutorDashboard() {
   const { user } = useAuth();
 
-  const allClasses = useApiQuery<ClassItem[]>(["classes"], "/api/v1/classes");
+  // Server-side filter: only returns classes where this tutor is assigned to an arm.
+  const allClasses = useApiQuery<ClassItem[]>(
+    ["classes", "tutor", user?.id],
+    `/api/v1/classes${user?.id ? `?tutorId=${encodeURIComponent(user.id)}` : ""}`,
+    { enabled: !!user?.id }
+  );
   const submissions = useApiQuery<PendingSubmission[]>(
     ["submissions", "pending"],
     "/api/v1/submissions/pending"
@@ -47,12 +45,7 @@ export function TutorDashboard() {
     { enabled: !!user?.id }
   );
 
-  // Filter classes client-side to only those assigned to this tutor
-  const myClasses = allClasses.data?.filter((cls) => {
-    if (cls.classArm) return cls.classArm.assignedTutorId === user?.id;
-    if (cls.arms) return cls.arms.some((a) => a.assignedTutorId === user?.id);
-    return false;
-  }) ?? [];
+  const myClasses = allClasses.data ?? [];
 
   return (
     <DashboardLayout>

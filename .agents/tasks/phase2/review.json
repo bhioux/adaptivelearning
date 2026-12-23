@@ -1,5 +1,31 @@
 {
-  "verdict": "APPROVED",
-  "findings": [],
-  "reviewDoc": "d:\\dev\\apps\\adaptivelearning\\.agents\\tasks\\phase2\\verdict.json"
+  "verdict": "CHANGES_REQUESTED",
+  "findings": [
+    {
+      "severity": "HIGH",
+      "file": "apps/web/src/api.ts",
+      "description": "Legacy file contains localStorage token storage and Authorization: Bearer header injection. Not currently imported by any live page, but exists in the TypeScript compilation scope. One accidental import re-enables the insecure token path that FEAT-002 explicitly prohibits. Delete src/api.ts, src/router.tsx, and all of src/screens/."
+    },
+    {
+      "severity": "MEDIUM",
+      "file": "apps/web/src/App.tsx",
+      "description": "/reset-password is wrapped in PublicRoute, which redirects authenticated users to /dashboard. A user whose sessionStorage still has a valid user entry cannot follow a password-reset email link. Remove the PublicRoute wrapper — the reset page should be accessible regardless of auth state."
+    },
+    {
+      "severity": "MEDIUM",
+      "file": "apps/web/src/pages/dashboard/TutorDashboard.tsx",
+      "description": "Fetches the full class list from GET /api/v1/classes and filters by assignedTutorId client-side. This transfers all class records to every tutor's browser and may expose data they should not see. Use a server-side filtered endpoint or query parameter."
+    },
+    {
+      "severity": "MEDIUM",
+      "file": "apps/web/e2e/smoke.spec.ts",
+      "description": "smoke.spec.ts navigates using hash routes (/#/path) and reads localStorage.getItem('al-token'), both incompatible with the new browser-history router and cookie auth. These tests will fail in any CI run. Remove or rewrite to match the new auth pattern."
+    },
+    {
+      "severity": "LOW",
+      "file": "apps/web/e2e/",
+      "description": "No E2E test covers LiveClassPage. The Jitsi initialization path, attendance list render, and conditional end-session button for TUTOR/ADMIN are untested. Add live-class.spec.ts with mocked token endpoint and a Jitsi API stub."
+    }
+  ],
+  "reviewDoc": "d:\\dev\\apps\\adaptivelearning\\.agents\\tasks\\phase2\\review.md"
 }
