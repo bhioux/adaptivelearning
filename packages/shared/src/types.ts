@@ -328,3 +328,36 @@ export interface ProgressResponse {
   }>;
   completions: LessonProgress[];
 }
+
+export interface ChatMessage {
+  id: string;
+  userId: string;
+  message: string;
+  sentAt: string;
+}
+
+export interface ChatMessagesResponse {
+  messages: ChatMessage[];
+}
+
+export interface SneakPeekTokenResponse {
+  id: string;
+  parentId: string;
+  sessionId: string;
+  accessedAt: string;
+  durationSeconds: number;
+  token: string;
+  roomId: string;
+  expiresAt: string;
+}
+
+export interface SneakPeekStatusResponse {
+  active: boolean;
+  remainingSeconds: number;
+  accessedAt: string | null;
+  durationSeconds: number | null;
+}
+
+export interface LiveSessionEndResponse extends LiveSessionSummary {
+  attendanceCount: number;
+}

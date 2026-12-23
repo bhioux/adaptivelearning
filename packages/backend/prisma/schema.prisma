@@ -50,6 +50,7 @@ model users {
   notification_prefs  notification_prefs[]
   lesson_progress     lesson_progress[]
   certificates        certificates[]
+  live_chat_messages  live_chat_messages[]
 }
 
 model email_verification_tokens {
@@ -129,6 +130,7 @@ model live_sessions {
   class_arm class_arms @relation(fields: [class_arm_id], references: [id])
   attendance   live_attendance[]
   parent_sneak_peek_logs parent_sneak_peek_logs[]
+  live_chat_messages live_chat_messages[]
 }
 
 model live_attendance {
@@ -415,4 +417,15 @@ model certificates {
   user        users    @relation(fields: [user_id], references: [id])
   course      courses  @relation(fields: [course_id], references: [id])
   @@unique([user_id, course_id])
+}
+
+model live_chat_messages {
+  id         String        @id @default(uuid())
+  session_id String        @map("session_id")
+  user_id    String        @map("user_id")
+  message    String        @db.Text
+  sent_at    DateTime      @default(now())
+  session    live_sessions @relation(fields: [session_id], references: [id])
+  user       users         @relation(fields: [user_id], references: [id])
+  @@index([session_id])
 }
