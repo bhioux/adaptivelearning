@@ -7,6 +7,7 @@ import type { LiveSessionSummary } from "@al/shared";
 import { SNEAK_PEEK_MAX_SECONDS } from "@al/shared";
 import { mintLiveToken } from "../../lib/live";
 import { emitXapi } from "../../lib/xapi";
+import { notify } from '../../lib/notify';
 
 export const liveRouter: Router = Router();
 liveRouter.use(sessionAuth);
@@ -93,6 +94,76 @@ liveRouter.post("/live/sessions/:id/attendance", requireRoles("STUDENT", "TUTOR"
   }
 });
 
+liveRouter.get("/live/sessions/:id/token", requireRoles("ADMIN", "TUTOR", "STUDENT"), async (req: AuthedRequest, res: Response, next: NextFunction) => {
+  try {
+    const session = await prisma.live_sessions.findUnique({ where: { id: req.params.id } });
+    if (!session) throw notFound("Session not found");
+    if (session.ended_at) throw notFound("Session has ended");
+    const join = mintLiveToken({ roomId: session.room_id, userId: req.user!.id, role: req.user!.role });
+    res.json({ sessionId: session.id, roomId: session.room_id, ...join });
+  } catch (err) {
+    next(err);
+  }
+});
+
+liveRouter.get("/live/sessions/:id/attendance", requireRoles("TUTOR", "ADMIN", "STUDENT"), async (req: AuthedRequest, res: Response, next: NextFunction) => {
+  try {
+    const attendance = await prisma.live_attendance.findMany({ where: { session_id: req.params.id } });
+    res.json({ attendance: attendance.map((a) => ({ id: a.id, userId: a.user_id, joinedAt: a.joined_at.toISOString() })) });
+  } catch (err) {
+    next(err);
+  }
+});
+
+liveRouter.get('/live/sessions/:id/messages', requireRoles('STUDENT', 'TUTOR', 'ADMIN'), async (req: AuthedRequest, res: Response, next: NextFunction) => {
+  try {
+    const messages = await prisma.live_chat_messages.findMany({
+      where: { session_id: req.params.id },
+      orderBy: { sent_at: 'asc' },
+      take: 100,
+    });
+    res.json({
+      messages: messages.map((m) => ({
+        id: m.id,
+        userId: m.user_id,
+        message: m.message,
+        sentAt: m.sent_at.toISOString(),
+      })),
+    });
+  } catch (err) {
+    next(err);
+  }
+});
+
+liveRouter.post('/live/sessions/:id/messages', requireRoles('STUDENT', 'TUTOR', 'ADMIN'), async (req: AuthedRequest, res: Response, next: NextFunction) => {
+  try {
+    const parsed = z.object({
+      message: z.string().min(1).max(1000),
+    }).safeParse(req.body);
+    if (!parsed.success) return next(badRequest('Invalid message', parsed.error.issues));
+
+    const session = await prisma.live_sessions.findUnique({ where: { id: req.params.id } });
+    if (!session) throw notFound('Session not found');
+    if (session.ended_at) throw badRequest('Session has ended');
+
+    const chatMsg = await prisma.live_chat_messages.create({
+      data: {
+        session_id: session.id,
+        user_id: req.user!.id,
+        message: parsed.data.message,
+      },
+    });
+    res.status(201).json({
+      id: chatMsg.id,
+      userId: chatMsg.user_id,
+      message: chatMsg.message,
+      sentAt: chatMsg.sent_at.toISOString(),
+    });
+  } catch (err) {
+    next(err);
+  }
+});
+
 liveRouter.post("/parents/sneak_peek/sessions/:sessionId", requireRoles("PARENT", "ADMIN"), async (req: AuthedRequest, res: Response, next: NextFunction) => {
   try {
     const parsed = z.object({ durationSeconds: z.number().int().min(1).optional(), studentId: z.string().optional() }).safeParse(req.body);
@@ -139,7 +210,42 @@ liveRouter.post("/parents/sneak_peek/sessions/:sessionId", requireRoles("PARENT"
     const log = await prisma.parent_sneak_peek_logs.create({
       data: { parent_id: req.user!.id, session_id: session.id, duration_seconds: duration },
     });
-    res.status(201).json(toSneakPeekLog(log));
+    const expiresAt = new Date(log.accessed_at.getTime() + duration * 1000);
+    const sneakToken = mintLiveToken({
+      roomId: session.room_id,
+      userId: req.user!.id,
+      role: 'parent',
+      ttlSeconds: duration,
+    });
+    res.status(201).json({
+      ...toSneakPeekLog(log),
+      token: sneakToken.token,
+      roomId: session.room_id,
+      expiresAt: expiresAt.toISOString(),
+    });
+  } catch (err) {
+    next(err);
+  }
+});
+
+liveRouter.get('/parents/sneak_peek/sessions/:sessionId/status', requireRoles('PARENT', 'ADMIN'), async (req: AuthedRequest, res: Response, next: NextFunction) => {
+  try {
+    const log = await prisma.parent_sneak_peek_logs.findFirst({
+      where: { parent_id: req.user!.id, session_id: req.params.sessionId },
+      orderBy: { accessed_at: 'desc' },
+    });
+    if (!log) {
+      return res.json({ active: false, remainingSeconds: 0, accessedAt: null, durationSeconds: null });
+    }
+    const expiresMs = log.accessed_at.getTime() + log.duration_seconds * 1000;
+    const remainingMs = expiresMs - Date.now();
+    const active = remainingMs > 0;
+    res.json({
+      active,
+      remainingSeconds: active ? Math.ceil(remainingMs / 1000) : 0,
+      accessedAt: log.accessed_at.toISOString(),
+      durationSeconds: log.duration_seconds,
+    });
   } catch (err) {
     next(err);
   }
@@ -154,28 +260,15 @@ liveRouter.post("/live/sessions/:id/end", requireRoles("ADMIN", "TUTOR"), async 
       where: { id: session.id },
       data: { ended_at: new Date() },
     });
-    res.json(toLiveSession(updated));
-  } catch (err) {
-    next(err);
-  }
-});
-
-liveRouter.get("/live/sessions/:id/token", requireRoles("ADMIN", "TUTOR", "STUDENT"), async (req: AuthedRequest, res: Response, next: NextFunction) => {
-  try {
-    const session = await prisma.live_sessions.findUnique({ where: { id: req.params.id } });
-    if (!session) throw notFound("Session not found");
-    if (session.ended_at) throw notFound("Session has ended");
-    const join = mintLiveToken({ roomId: session.room_id, userId: req.user!.id, role: req.user!.role });
-    res.json({ sessionId: session.id, roomId: session.room_id, ...join });
-  } catch (err) {
-    next(err);
-  }
-});
-
-liveRouter.get("/live/sessions/:id/attendance", requireRoles("TUTOR", "ADMIN", "STUDENT"), async (req: AuthedRequest, res: Response, next: NextFunction) => {
-  try {
-    const attendance = await prisma.live_attendance.findMany({ where: { session_id: req.params.id } });
-    res.json({ attendance: attendance.map((a) => ({ id: a.id, userId: a.user_id, joinedAt: a.joined_at.toISOString() })) });
+    // Fetch attendance and notify all attendees
+    const attendance = await prisma.live_attendance.findMany({ where: { session_id: session.id } });
+    const armName = (await prisma.class_arms.findUnique({ where: { id: updated.class_arm_id } }))?.arm_name ?? 'Unknown';
+    await Promise.all(
+      attendance.map((a) =>
+        notify(a.user_id, { title: `Live session ended: ${armName}`, body: '' })
+      )
+    );
+    res.json({ ...toLiveSession(updated), attendanceCount: attendance.length });
   } catch (err) {
     next(err);
   }
