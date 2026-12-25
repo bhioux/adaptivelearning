@@ -2,7 +2,10 @@
 -- All statements use IF NOT EXISTS so this is safe to re-run against an already-provisioned DB.
 
 -- Enum: Role
-CREATE TYPE IF NOT EXISTS "Role" AS ENUM ('STUDENT', 'TUTOR', 'PARENT', 'ADMIN');
+DO $$ BEGIN
+  CREATE TYPE "Role" AS ENUM ('STUDENT', 'TUTOR', 'PARENT', 'ADMIN');
+EXCEPTION WHEN duplicate_object THEN NULL;
+END $$;
 
 -- users
 CREATE TABLE IF NOT EXISTS "users" (
