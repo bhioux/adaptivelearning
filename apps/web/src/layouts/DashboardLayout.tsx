@@ -8,6 +8,16 @@ import { cn } from "../lib/utils";
 import { useAuth } from "../hooks/useAuth";
 import { MainLayout } from "./MainLayout";
 import { useApiQuery } from "../hooks/useApi";
+import {
+  HomeIcon,
+  BookOpenIcon,
+  VideoCameraIcon,
+  ChartBarIcon,
+  UsersIcon,
+  CalendarDaysIcon,
+  EyeIcon,
+  BellIcon,
+} from "@heroicons/react/24/outline";
 
 export interface DashboardLayoutProps {
   children: React.ReactNode;
@@ -26,37 +36,37 @@ export const DashboardLayout = forwardRef<HTMLDivElement, DashboardLayoutProps>(
 
     // Navigation items based on role
     const commonNav = [
-      { to: "/dashboard", label: "Overview", icon: "home" },
-      { to: "/courses", label: "My Courses", icon: "book" },
-      { to: "/live", label: "Live Classes", icon: "video" },
+      { to: "/dashboard", label: "Overview", Icon: HomeIcon },
+      { to: "/courses", label: "My Courses", Icon: BookOpenIcon },
+      { to: "/live", label: "Live Classes", Icon: VideoCameraIcon },
     ];
 
     const studentNav = [
       ...commonNav,
-      { to: "/progress", label: "My Progress", icon: "chart" },
+      { to: "/progress", label: "My Progress", Icon: ChartBarIcon },
     ];
 
     const tutorNav = [
       ...commonNav,
-      { to: "/students", label: "My Students", icon: "users" },
-      { to: "/schedule", label: "Schedule", icon: "calendar" },
+      { to: "/students", label: "My Students", Icon: UsersIcon },
+      { to: "/schedule", label: "Schedule", Icon: CalendarDaysIcon },
     ];
 
     const parentNav = [
-      { to: "/dashboard", label: "Overview", icon: "home" },
-      { to: "/children", label: "My Children", icon: "users" },
-      { to: "/sneak-peek", label: "Sneak Peek", icon: "eye" },
+      { to: "/dashboard", label: "Overview", Icon: HomeIcon },
+      { to: "/children", label: "My Children", Icon: UsersIcon },
+      { to: "/sneak-peek", label: "Sneak Peek", Icon: EyeIcon },
     ];
 
     const adminNav = [
-      { to: "/dashboard", label: "Overview", icon: "home" },
-      { to: "/users", label: "Users", icon: "users" },
-      { to: "/courses", label: "Courses", icon: "book" },
-      { to: "/classes", label: "Classes", icon: "school" },
-      { to: "/reports", label: "Reports", icon: "chart" },
+      { to: "/dashboard", label: "Overview", Icon: HomeIcon },
+      { to: "/users", label: "Users", Icon: UsersIcon },
+      { to: "/courses", label: "Courses", Icon: BookOpenIcon },
+      { to: "/classes", label: "Classes", Icon: ChartBarIcon },
+      { to: "/reports", label: "Reports", Icon: ChartBarIcon },
     ];
 
-    const inboxNavItem = { to: "/notifications/prefs", label: "Notifications", icon: "bell" };
+    const inboxNavItem = { to: "/notifications/prefs", label: "Notifications", Icon: BellIcon };
 
     let navItems = commonNav;
     if (user?.role === "STUDENT") navItems = studentNav;
@@ -79,6 +89,7 @@ export const DashboardLayout = forwardRef<HTMLDivElement, DashboardLayoutProps>(
                 : "text-text-muted hover:text-text hover:bg-surface-2"
             )}
           >
+            <item.Icon className="w-4 h-4 shrink-0" />
             <span className="flex-1">{item.label}</span>
             {item.to === "/notifications/prefs" && unreadCount > 0 && (
               <span className="ml-auto inline-flex items-center justify-center min-w-[1.25rem] h-5 px-1 rounded-full bg-danger text-white text-caption font-bold">

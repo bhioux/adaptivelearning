@@ -8,6 +8,15 @@ import { Link, useLocation } from "react-router-dom";
 import { cn } from "../lib/utils";
 import { useAuth } from "../hooks/useAuth";
 import { Badge } from "../components/ui";
+import {
+  Bars3Icon,
+  XMarkIcon,
+  ArrowRightOnRectangleIcon,
+  UserCircleIcon,
+  BookOpenIcon,
+  VideoCameraIcon,
+  Squares2X2Icon,
+} from "@heroicons/react/24/outline";
 
 export interface MainLayoutProps {
   children: React.ReactNode;
@@ -21,9 +30,9 @@ export const MainLayout = forwardRef<HTMLDivElement, MainLayoutProps>(
     const [mobileNavOpen, setMobileNavOpen] = useState(false);
 
     const navLinks = [
-      { to: "/dashboard", label: "Dashboard" },
-      { to: "/courses", label: "Courses" },
-      { to: "/live", label: "Live Classes" },
+      { to: "/dashboard", label: "Dashboard", Icon: Squares2X2Icon },
+      { to: "/courses", label: "Courses", Icon: BookOpenIcon },
+      { to: "/live", label: "Live Classes", Icon: VideoCameraIcon },
     ];
 
     return (
@@ -45,13 +54,14 @@ export const MainLayout = forwardRef<HTMLDivElement, MainLayoutProps>(
                 key={link.to}
                 to={link.to}
                 className={cn(
-                  "px-4 py-2 font-semibold text-body-sm rounded-md whitespace-nowrap transition-colors",
+                  "flex items-center gap-1.5 px-4 py-2 font-semibold text-body-sm rounded-md whitespace-nowrap transition-colors",
                   "hover:text-text",
                   location.pathname.startsWith(link.to)
                     ? "text-text border-b-2 border-primary"
                     : "text-text-muted"
                 )}
               >
+                <link.Icon className="w-4 h-4" />
                 {link.label}
               </Link>
             ))}
@@ -86,14 +96,16 @@ export const MainLayout = forwardRef<HTMLDivElement, MainLayoutProps>(
                   <div className="absolute right-0 top-full mt-1 w-48 py-1 bg-surface rounded-lg shadow-lg border border-border-subtle opacity-0 invisible group-hover:opacity-100 group-hover:visible transition-all">
                     <Link
                       to="/profile"
-                      className="block px-4 py-2 text-body-sm text-text-muted hover:bg-surface-2 hover:text-text"
+                      className="flex items-center gap-2 px-4 py-2 text-body-sm text-text-muted hover:bg-surface-2 hover:text-text"
                     >
+                      <UserCircleIcon className="w-4 h-4" />
                       Profile
                     </Link>
                     <button
                       onClick={logout}
-                      className="w-full text-left px-4 py-2 text-body-sm text-danger hover:bg-surface-2"
+                      className="flex items-center gap-2 w-full text-left px-4 py-2 text-body-sm text-danger hover:bg-surface-2"
                     >
+                      <ArrowRightOnRectangleIcon className="w-4 h-4" />
                       Log out
                     </button>
                   </div>
@@ -107,13 +119,10 @@ export const MainLayout = forwardRef<HTMLDivElement, MainLayoutProps>(
               onClick={() => setMobileNavOpen(!mobileNavOpen)}
               aria-label="Toggle navigation"
             >
-              <svg className="w-6 h-6" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-                {mobileNavOpen ? (
-                  <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M6 18L18 6M6 6l12 12" />
-                ) : (
-                  <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M4 6h16M4 12h16M4 18h16" />
-                )}
-              </svg>
+              {mobileNavOpen
+                ? <XMarkIcon className="w-6 h-6" />
+                : <Bars3Icon className="w-6 h-6" />
+              }
             </button>
           </div>
         </header>

@@ -13,6 +13,7 @@ import { LiveClassPage } from "./pages/live";
 import { NotificationPrefsPage } from "./pages/notifications";
 import { FeedPage } from "./pages/social/FeedPage";
 import { TutorApplicationPage } from "./pages/tutor/TutorApplicationPage";
+import { LandingPage } from "./pages/landing/LandingPage";
 import type { Role } from "@al/shared";
 
 // Create a client
@@ -63,9 +64,9 @@ function ProtectedRoute({ children, roles }: ProtectedRouteProps) {
 }
 
 /**
- * Public route - redirects to dashboard if already authenticated.
+ * Public route - redirects to `fallback` if already authenticated (default /dashboard).
  */
-function PublicRoute({ children }: { children: React.ReactNode }) {
+function PublicRoute({ children, fallback = "/login" }: { children: React.ReactNode; fallback?: string }) {
   const { isAuthenticated, isLoading } = useAuth();
 
   if (isLoading) {
@@ -77,7 +78,7 @@ function PublicRoute({ children }: { children: React.ReactNode }) {
   }
 
   if (isAuthenticated) {
-    return <Navigate to="/dashboard" replace />;
+    return <Navigate to={fallback} replace />;
   }
 
   return <>{children}</>;
@@ -97,7 +98,7 @@ function AppContent() {
           <Route
             path="/login"
             element={
-              <PublicRoute>
+              <PublicRoute fallback="/dashboard">
                 <LoginPage />
               </PublicRoute>
             }
@@ -105,7 +106,7 @@ function AppContent() {
           <Route
             path="/verify-2fa"
             element={
-              <PublicRoute>
+              <PublicRoute fallback="/dashboard">
                 <TwoFactorPage />
               </PublicRoute>
             }
@@ -136,8 +137,15 @@ function AppContent() {
             <Route path="/users" element={<DashboardRouter />} />
           </Route>
 
-          {/* Redirect root to dashboard or login */}
-          <Route path="/" element={<Navigate to="/dashboard" replace />} />
+          {/* Root: landing for guests, dashboard for signed-in users */}
+          <Route
+            path="/"
+            element={
+              <PublicRoute fallback="/dashboard">
+                <LandingPage />
+              </PublicRoute>
+            }
+          />
 
           {/* 404 */}
           <Route

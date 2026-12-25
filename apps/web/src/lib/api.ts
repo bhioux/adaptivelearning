@@ -5,6 +5,14 @@
 
 const API_BASE_URL = import.meta.env.VITE_API_URL || "";
 
+function getAuthHeaders(): HeadersInit {
+  // Try Bearer token first (stored after login — works even when Vite proxy
+  // doesn't forward Set-Cookie reliably in dev mode).
+  const token = sessionStorage.getItem("al_access_token_web");
+  if (token) return { Authorization: `Bearer ${token}` };
+  return {};
+}
+
 export interface ApiError {
   message: string;
   status: number;
@@ -51,6 +59,7 @@ export async function apiFetch<T>(
 ): Promise<T> {
   const headers: HeadersInit = {
     "Content-Type": "application/json",
+    ...getAuthHeaders(),
     ...options.headers,
   };
 

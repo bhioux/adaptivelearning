@@ -6,7 +6,7 @@ import { useEffect, useRef, useState } from "react";
 import { useParams, useNavigate } from "react-router-dom";
 import { MainLayout } from "../../layouts/MainLayout";
 import { Spinner, Button } from "../../components/ui";
-import { useLiveAttendance, useChatMessages, useSendMessage } from "../../hooks/useLiveData";
+import { useChatMessages, useSendMessage } from "../../hooks/useLiveData";
 import { useApiQuery } from "../../hooks/useApi";
 import { useAuth } from "../../hooks/useAuth";
 import { api, AppError } from "../../lib/api";
@@ -67,10 +67,8 @@ export function LiveClassPage() {
     { enabled: !!sessionId }
   );
 
-  // --- Attendance sidebar ---
-  const attendance = useLiveAttendance(sessionId ?? "");
-  // Override refetchInterval: 30000 — useLiveAttendance uses default options, so we call directly below
-  const attendancePolled = useApiQuery<import("@al/shared").LiveAttendance[]>(
+  // Attendance sidebar
+  const attendancePolled = useApiQuery<{ attendance: Array<{ id: string; userId: string; joinedAt: string }> }>(
     ["live", sessionId, "attendance"],
     `/api/v1/live/sessions/${sessionId}/attendance`,
     { enabled: !!sessionId, refetchInterval: 30000 }
@@ -177,10 +175,8 @@ export function LiveClassPage() {
 
   const canEndSession = user?.role === "TUTOR" || user?.role === "ADMIN";
 
-  // Suppress unused variable for `attendance` — attendancePolled is the one with refetchInterval
-  void attendance;
 
-  const attendees = attendancePolled.data ?? [];
+  const attendees = attendancePolled.data?.attendance ?? [];
   const messages = chatMessages.data?.messages ?? [];
 
   return (
@@ -204,6 +200,14 @@ export function LiveClassPage() {
         )}
         {jitsiToken.isError && (
           <p className="text-danger text-body-sm">Failed to load session token.</p>
+        )}
+
+        {/* Session info banner */}
+        {jitsiToken.data && (
+          <div data-testid="session-info" className="flex items-center gap-4 px-4 py-2 bg-surface-2 border border-border-subtle rounded-lg text-body-sm text-text-muted">
+            <span>Room: <span data-testid="room-id" className="font-mono font-semibold text-text">{jitsiToken.data.roomId}</span></span>
+            <span>Provider: <span className="capitalize text-text">{jitsiToken.data.provider}</span></span>
+          </div>
         )}
 
         {/* Three-column layout */}

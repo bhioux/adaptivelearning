@@ -2,7 +2,7 @@
  * Authentication hook for the Adaptive Learning Platform.
  */
 
-import { createContext, useContext, useEffect, useState, useCallback } from "react";
+import { createContext, useContext, useState, useCallback } from "react";
 import type { UserView, Role } from "@al/shared";
 import {
   getStoredUser,
@@ -26,17 +26,10 @@ interface AuthContextValue {
 const AuthContext = createContext<AuthContextValue | null>(null);
 
 export function AuthProvider({ children }: { children: React.ReactNode }) {
-  const [user, setUser] = useState<UserView | null>(null);
-  const [isLoading, setIsLoading] = useState(true);
-
-  useEffect(() => {
-    // Initialize auth state from sessionStorage (cookie is HttpOnly, not readable from JS)
-    const storedUser = getStoredUser();
-    if (storedUser) {
-      setUser(storedUser);
-    }
-    setIsLoading(false);
-  }, []);
+  // Initialise synchronously from sessionStorage so there is no flash-to-login
+  // on first render while isLoading is true with user=null.
+  const [user, setUser] = useState<UserView | null>(() => getStoredUser());
+  const isLoading = false;
 
   const login = useCallback(async (email: string, password: string): Promise<LoginResult> => {
     const result = await authLogin(email, password);

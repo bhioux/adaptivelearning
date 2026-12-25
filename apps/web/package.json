@@ -13,6 +13,7 @@
   },
   "dependencies": {
     "@al/shared": "workspace:*",
+    "@heroicons/react": "^2.2.0",
     "@tanstack/react-query": "^5.59.0",
     "clsx": "^2.1.1",
     "react": "^19.3.1",

@@ -9,6 +9,7 @@ import { api } from "./api";
 import type { UserView, LoginResponse, TfaRequiredResponse } from "@al/shared";
 
 const USER_KEY = "currentUser";
+const ACCESS_TOKEN_KEY = "al_access_token_web";
 
 export function getStoredUser(): UserView | null {
   const userJson = sessionStorage.getItem(USER_KEY);
@@ -25,6 +26,18 @@ export function setStoredUser(user: UserView | null): void {
     sessionStorage.setItem(USER_KEY, JSON.stringify(user));
   } else {
     sessionStorage.removeItem(USER_KEY);
+  }
+}
+
+export function getStoredToken(): string | null {
+  return sessionStorage.getItem(ACCESS_TOKEN_KEY);
+}
+
+export function setStoredToken(token: string | null): void {
+  if (token) {
+    sessionStorage.setItem(ACCESS_TOKEN_KEY, token);
+  } else {
+    sessionStorage.removeItem(ACCESS_TOKEN_KEY);
   }
 }
 
@@ -47,6 +60,7 @@ export async function logout(): Promise<void> {
     // Ignore errors — always clear local state
   } finally {
     setStoredUser(null);
+    setStoredToken(null);
   }
 }
 
@@ -75,6 +89,9 @@ export async function login(email: string, password: string): Promise<LoginResul
 
     const loginResponse = response as LoginResponse;
     setStoredUser(loginResponse.user);
+    if (loginResponse.accessToken) {
+      setStoredToken(loginResponse.accessToken);
+    }
 
     return {
       success: true,
@@ -94,6 +111,9 @@ export async function verifyTfa(sessionId: string, code: string): Promise<LoginR
     });
 
     setStoredUser(response.user);
+    if (response.accessToken) {
+      setStoredToken(response.accessToken);
+    }
 
     return {
       success: true,
