@@ -1,5 +1,6 @@
 import "dotenv/config";
 import express, { type Express } from "express";
+import helmet from "helmet";
 import { env } from "./config/env";
 import { prisma } from "./db/prisma";
 import { logger } from "./lib/logger";
@@ -22,11 +23,15 @@ import { startWorkers } from "./jobs";
 import { initSentry } from "./observability/sentry";
 import { initOtel } from "./observability/otel";
 import { startQueues, startScheduler } from "./lib/queue";
+import { cors } from "./middleware/cors";
 
 initSentry();
 initOtel();
 
 const app: Express = express();
+
+app.use(helmet());
+app.use(cors);
 
 // Bachs.io webhook must see the raw request body for HMAC verification, so it
 // is mounted before the JSON body parser.

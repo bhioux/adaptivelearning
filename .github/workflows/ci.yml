@@ -25,6 +25,97 @@ jobs:
         run: pnpm test
       - name: Prisma generate (backend)
         run: pnpm --filter @al/backend generate
-      - name: Build backend Docker
-        if: github.ref == 'refs/heads/main'
-        run: docker build -t adaptivelearning/backend:${{ github.sha }} packages/backend
+      # Update .npmrc with audit exceptions if needed
+      - name: Dependency audit
+        run: pnpm audit --audit-level=high
+
+  e2e:
+    runs-on: ubuntu-latest
+    needs: lint-typecheck-build-test
+    services:
+      postgres:
+        image: postgres:16-alpine
+        env:
+          POSTGRES_DB: adaptivelearning_test
+          POSTGRES_USER: postgres
+          POSTGRES_PASSWORD: postgres
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd pg_isready
+          --health-interval 10s
+          --health-timeout 5s
+          --health-retries 5
+      redis:
+        image: redis:7-alpine
+        ports:
+          - 6379:6379
+        options: >-
+          --health-cmd "redis-cli ping"
+          --health-interval 10s
+          --health-timeout 5s
+          --health-retries 5
+    env:
+      DATABASE_URL: postgresql://postgres:postgres@localhost:5432/adaptivelearning_test?schema=public
+      REDIS_URL: redis://localhost:6379
+      JWT_ACCESS_SECRET: ${{secrets.JWT_ACCESS_SECRET || 'ci-access-secret'}}
+      JWT_REFRESH_SECRET: ${{secrets.JWT_REFRESH_SECRET || 'ci-refresh-secret'}}
+      SEED_PASSWORD: ${{secrets.SEED_PASSWORD || 'ci-seed-password'}}
+      NODE_ENV: test
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+      - uses: pnpm/action-setup@v4
+        with:
+          version: 9
+      - name: Install dependencies
+        run: pnpm install --frozen-lockfile
+      - name: Run migrations
+        run: pnpm --filter @al/backend db:migrate:deploy
+      - name: Seed database
+        run: pnpm --filter @al/backend db:seed
+      - name: Install Playwright browsers
+        run: pnpm --filter @al/web exec playwright install --with-deps chromium
+      - name: Run Playwright E2E tests
+        run: pnpm --filter @al/web exec playwright test --reporter=github
+      - name: Upload test results
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: playwright-results
+          path: apps/web/test-results/
+
+  docker-publish:
+    runs-on: ubuntu-latest
+    needs: lint-typecheck-build-test
+    if: github.ref == 'refs/heads/master'
+    steps:
+      - uses: actions/checkout@v4
+      - name: Log in to GitHub Container Registry
+        uses: docker/login-action@v3
+        with:
+          registry: ghcr.io
+          username: ${{github.actor}}
+          password: ${{secrets.GITHUB_TOKEN}}
+      - name: Build and push Docker image
+        uses: docker/build-push-action@v6
+        with:
+          context: .
+          file: packages/backend/Dockerfile
+          push: ${{github.ref == 'refs/heads/master'}}
+          tags: |
+            ghcr.io/${{github.repository}}:${{github.sha}}
+            ghcr.io/${{github.repository}}:latest
+
+  deploy-staging:
+    runs-on: ubuntu-latest
+    needs: docker-publish
+    if: github.ref == 'refs/heads/master'
+    steps:
+      - name: Trigger staging deploy
+        run: |
+          curl -f -X POST "${{secrets.STAGING_DEPLOY_HOOK}}" \
+            -H "Content-Type: application/json" \
+            -d '{"ref":"master"}'

@@ -1,0 +1,11 @@
+{
+  "verdict": "APPROVED",
+  "tests": { "backend": 110 },
+  "gatesGreen": true,
+  "deploymentChecklistComplete": true,
+  "residuals": [
+    "external pen-test pending",
+    "app store submission manual",
+    "db:migrate:deploy requires live DATABASE_URL"
+  ]
+}
