@@ -1,0 +1,15 @@
+{
+  "verdict": "CHANGES_REQUESTED",
+  "findings": [
+    {
+      "id": "F1",
+      "file": "packages/backend/prisma/migrations/20260101000000_baseline/migration.sql",
+      "line": 5,
+      "title": "CREATE TYPE IF NOT EXISTS is not valid PostgreSQL syntax",
+      "evidence": "Line 5 reads: CREATE TYPE IF NOT EXISTS \"Role\" AS ENUM ('STUDENT', 'TUTOR', 'PARENT', 'ADMIN'); — PostgreSQL has never supported IF NOT EXISTS on CREATE TYPE (the clause exists for CREATE TABLE since 9.1 and CREATE INDEX since 9.5, but not for CREATE TYPE). Running prisma migrate deploy will produce a parse error (ERROR: syntax error at or near \"IF\") and abort the entire migration. The commit verification did not include an actual db:migrate:deploy run against PostgreSQL.",
+      "consequence": "The baseline migration cannot be applied to any database. The e2e CI job and all first-time deploys will fail at the migration step.",
+      "correction": "Replace line 5 with a DO block: DO $$ BEGIN CREATE TYPE \"Role\" AS ENUM ('STUDENT', 'TUTOR', 'PARENT', 'ADMIN'); EXCEPTION WHEN duplicate_object THEN NULL; END $$;"
+    }
+  ],
+  "reviewDoc": "d:\\dev\\apps\\adaptivelearning\\.agents\\tasks\\sprint9\\review.md"
+}
